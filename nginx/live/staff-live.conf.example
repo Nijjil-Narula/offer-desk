@@ -1,0 +1,17 @@
+# LIVE STAFF DOOR (Tailscale Funnel, raw TCP passthrough on 8443). To switch it on, copy this file to
+#     nginx/live/staff-live.conf
+# after fetching the real certificate:   tailscale cert --cert-file certs\tailscale\live.crt --key-file certs\tailscale\live.key <device>.<tailnet>.ts.net
+# then:   docker compose restart nginx
+#
+# nginx itself ends the TLS here, with the real Let's Encrypt certificate, so the visitor's browser talks TLS straight to nginx
+# and can present its device certificate. Strict mutual TLS comes from the shared snippet: nothing is relaxed.
+server {
+    listen 8443 ssl;
+    # any <device>.<tailnet>.ts.net name; the certificate itself is only valid for YOUR name, so a different name cannot be served
+    server_name ~^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$;
+
+    ssl_certificate         /etc/nginx/certs/tailscale/live.crt;
+    ssl_certificate_key     /etc/nginx/certs/tailscale/live.key;
+
+    include /etc/nginx/snippets/staff-common.conf;
+}

@@ -1,0 +1,311 @@
+# Offer Desk prototype
+# Phase 1: Postgres + Vault (transit)
+# Phase 2: Nginx (TLS + mTLS) -> oauth2-proxy (Google login) -> app
+# Phase 3: vault-init now also creates a scoped app token + policy
+# Phase 4: candidate portal (8444) alongside the staff gate (8443)
+# Phase 4b: candidate traffic passes through a ModSecurity WAF before reaching the portal
+
+services:
+  postgres:
+    image: postgres:16
+    container_name: offerdesk-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "127.0.0.1:5432:5432"   # localhost only, not exposed to your network
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - data
+
+  vault:
+    image: hashicorp/vault:1.18
+    container_name: offerdesk-vault
+    restart: unless-stopped
+    cap_add:
+      - IPC_LOCK
+    # Persistent storage (integrated/Raft, on the named volume "vaultdata") instead of dev mode, so the encryption keys
+    # survive a restart of Docker or of the laptop. It starts SEALED; vault-unseal (below) unseals it. Config: vault/config/vault.hcl
+    command: ["vault", "server", "-config=/vault/config/vault.hcl"]
+    environment:
+      VAULT_ADDR: http://127.0.0.1:8200
+    ports:
+      - "127.0.0.1:8200:8200"   # localhost only
+    volumes:
+      - ./vault/config/vault.hcl:/vault/config/vault.hcl:ro
+      - vaultdata:/vault/file
+    healthcheck:                # healthy only when initialised AND unsealed (vault status exits 0 only then)
+      test: ["CMD-SHELL", "vault status >/dev/null 2>&1 || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - data
+
+  # Keeps Vault unsealed after every restart (demo only: the unseal key is in .env; production uses Cloud KMS auto-unseal).
+  vault-unseal:
+    image: hashicorp/vault:1.18
+    container_name: offerdesk-vault-unseal
+    restart: unless-stopped
+    depends_on:
+      vault:
+        condition: service_started
+    entrypoint: ["/bin/sh", "/unseal.sh"]
+    environment:
+      VAULT_ADDR: http://vault:8200
+      VAULT_UNSEAL_KEY: ${VAULT_UNSEAL_KEY:-}
+    volumes:
+      - ./vault/unseal.sh:/unseal.sh:ro
+    networks:
+      - data
+
+  # One-shot helper. Turns on the transit (encryption) engine, writes a least-privilege
+  # policy, and creates the scoped token the app uses. The app never sees the root token.
+  vault-init:
+    image: hashicorp/vault:1.18
+    container_name: offerdesk-vault-init
+    depends_on:
+      vault:
+        condition: service_healthy
+    environment:
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN: ${VAULT_DEV_ROOT_TOKEN}
+      APP_TOKEN: ${VAULT_APP_TOKEN:?set VAULT_APP_TOKEN in .env}
+    volumes:
+      - ./vault/app-policy.hcl:/policy/app-policy.hcl:ro
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        vault secrets list | grep -q '^transit/' || vault secrets enable transit
+        vault secrets list | grep -q '^secret/' || vault secrets enable -path=secret -version=2 kv
+        vault policy write offerdesk-app /policy/app-policy.hcl
+        vault token lookup "$$APP_TOKEN" >/dev/null 2>&1 || \
+          vault token create -id="$$APP_TOKEN" -policy=offerdesk-app -no-default-policy \
+            -orphan -period=768h -display-name=offerdesk-app >/dev/null
+        echo "transit engine, app policy and app token ready"
+    restart: "no"
+    networks:
+      - data
+
+  # Phase 2 test app. No published ports: it is only reachable through
+  # oauth2-proxy, so nobody can reach it and forge the identity headers.
+  app:                       # Phase 6: the staff dashboard (was the Phase 2 test app). oauth2-proxy's upstream is http://app:5000
+    image: offerdesk-desk:latest          # app, desk and desk-check share ONE image: building any rebuilds all
+    build:
+      context: .
+      dockerfile: desk/Dockerfile
+    container_name: offerdesk-app
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      vault:
+        condition: service_healthy
+      vault-init:
+        condition: service_completed_successfully
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD in .env}
+      VAULT_ADDR: http://vault:8200
+      VAULT_APP_TOKEN: ${VAULT_APP_TOKEN:?set VAULT_APP_TOKEN in .env}
+      STAFF_TA_EMAILS: ${STAFF_TA_EMAILS:?set STAFF_TA_EMAILS in .env}
+      STAFF_APPROVER_EMAILS: ${STAFF_APPROVER_EMAILS:?set STAFF_APPROVER_EMAILS in .env}
+      STAFF_PUBLIC_ORIGIN: ${STAFF_PUBLIC_ORIGIN:-https://localhost:8443}
+      # Baseline Override #4 (demo only, synthetic data): accept staff who show no device certificate. OFF by default.
+      # When on, an end date is required (at most 14 days ahead) or the app refuses to start.
+      DEMO_RELAX_MTLS: ${DEMO_RELAX_MTLS:-}          # a REMOVED option: passed through ONLY so a leftover value makes the app refuse to start
+      MAIL_MODE: ${MAIL_MODE:-console}
+      SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_APP_PASSWORD: ${SMTP_APP_PASSWORD:-}
+      PORTAL_BASE_URL: ${PORTAL_BASE_URL:-https://localhost:8444}
+    command: ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "2", "--threads", "4", "--timeout", "60", "--no-control-socket", "desk.app:get_app()"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/healthz', timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+    networks:
+      - data
+      - staff_edge
+
+  oauth2-proxy:
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.7.1
+    container_name: offerdesk-oauth2-proxy
+    restart: unless-stopped
+    depends_on:
+      - app
+    environment:
+      OAUTH2_PROXY_PROVIDER: google
+      OAUTH2_PROXY_CLIENT_ID: ${GOOGLE_CLIENT_ID:?set GOOGLE_CLIENT_ID in .env}
+      OAUTH2_PROXY_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:?set GOOGLE_CLIENT_SECRET in .env}
+      OAUTH2_PROXY_COOKIE_SECRET: ${OAUTH2_PROXY_COOKIE_SECRET:?set OAUTH2_PROXY_COOKIE_SECRET in .env}
+      # Where Google sends the user back after login. Must match, character for character, a redirect URI registered for the
+      # OAuth client in Google Cloud Console. Local default below; for the live demo set it in .env (see .env.example).
+      OAUTH2_PROXY_REDIRECT_URL: ${OAUTH2_PROXY_REDIRECT_URL:-https://localhost:8443/oauth2/callback}
+      OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
+      OAUTH2_PROXY_UPSTREAMS: http://app:5000
+      OAUTH2_PROXY_AUTHENTICATED_EMAILS_FILE: /etc/oauth2-proxy/allowed-emails.txt
+      OAUTH2_PROXY_REVERSE_PROXY: "true"
+      OAUTH2_PROXY_COOKIE_SECURE: "true"
+      OAUTH2_PROXY_COOKIE_SAMESITE: lax
+      OAUTH2_PROXY_COOKIE_EXPIRE: 8h
+      OAUTH2_PROXY_SKIP_PROVIDER_BUTTON: "true"
+    volumes:
+      - ./oauth2-proxy/allowed-emails.txt:/etc/oauth2-proxy/allowed-emails.txt:ro
+    networks:
+      - staff_edge
+
+  # Phase 4: the candidate portal. No published port: candidates reach it only through nginx (8444).
+  # It gets the LIMITED database role and Vault token, never the owner password or the root token.
+  portal:
+    build:
+      context: .
+      dockerfile: portal/Dockerfile
+    container_name: offerdesk-portal
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      vault:
+        condition: service_healthy
+      vault-init:
+        condition: service_completed_successfully
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD in .env}
+      VAULT_ADDR: http://vault:8200
+      VAULT_APP_TOKEN: ${VAULT_APP_TOKEN:?set VAULT_APP_TOKEN in .env}
+      MAIL_MODE: ${MAIL_MODE:-console}
+      SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_APP_PASSWORD: ${SMTP_APP_PASSWORD:-}
+      PORTAL_BASE_URL: ${PORTAL_BASE_URL:-https://localhost:8444}
+      DPO_CONTACT_EMAIL: ${DPO_CONTACT_EMAIL:-privacy@example.invalid}
+    networks:
+      - data
+      - cand_edge
+
+  # Phase 4b: web application firewall. ModSecurity + the OWASP Core Rule Set inspect every request to
+  # /portal/ and refuse attacks with a 403. No published port: only nginx can reach it.
+  # The "nginx" tag is a rolling tag, fine for this prototype; pin a dated tag before any real use.
+  desk:                      # Phase 5: staff-side tools (draft generation). Replaced by the dashboard service in Phase 6.
+    image: offerdesk-desk:latest          # app, desk and desk-check share ONE image: building any rebuilds all
+    build:
+      context: .
+      dockerfile: desk/Dockerfile
+    profiles: ["tools"]      # not started by "docker compose up"; run with: docker compose run --rm desk ...
+    depends_on:
+      postgres:
+        condition: service_healthy
+      vault:
+        condition: service_healthy
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD in .env}
+      VAULT_ADDR: http://vault:8200
+      VAULT_APP_TOKEN: ${VAULT_APP_TOKEN:?set VAULT_APP_TOKEN in .env}
+    networks:
+      - data
+
+  desk-check:                # Phase 5: the FULL self-check (119 checks). Holds the DB owner login, so it exists only as
+                             # a one-off test container (profile "admin"): never started by "up", never published.
+    image: offerdesk-desk:latest          # app, desk and desk-check share ONE image: building any rebuilds all
+    build:
+      context: .
+      dockerfile: desk/Dockerfile
+    profiles: ["admin"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      vault:
+        condition: service_healthy
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD in .env}
+      VAULT_ADDR: http://vault:8200
+      VAULT_APP_TOKEN: ${VAULT_APP_TOKEN:?set VAULT_APP_TOKEN in .env}
+    command: ["sh", "-c", "python phase5_check.py; a=$$?; python phase6_check.py; b=$$?; [ $$a -eq 0 ] && [ $$b -eq 0 ]"]   # run BOTH suites even if the first fails
+    networks:
+      - data
+
+  waf:
+    image: owasp/modsecurity-crs:nginx
+    container_name: offerdesk-waf
+    restart: unless-stopped
+    depends_on:
+      - portal
+    environment:
+      BACKEND: http://portal:5000
+      SERVER_NAME: localhost
+      MODSEC_RULE_ENGINE: ${WAF_MODE:-On}      # On = block attacks. DetectionOnly = log but do not block.
+      BLOCKING_PARANOIA: "1"                   # 1 (fewest false alarms) to 4 (strictest)
+      ANOMALY_INBOUND: "5"                     # a request scoring 5 or more is blocked
+      ALLOWED_METHODS: GET HEAD POST
+      SET_REAL_IP_FROM: 172.16.0.0/12,10.0.0.0/8,192.168.0.0/16   # trust nginx's X-Real-IP (Docker's private ranges)
+      REAL_IP_HEADER: X-Real-IP
+      ACCESSLOG: /dev/null                     # request URLs contain one-time link tokens
+      # The image's default audit log records request headers and response bodies for every error response.
+      # For this portal that includes a candidate's typed address, phone, one-time code and session cookie (tested).
+      # "AHZ" keeps only: when, from which IP, and which rule fired. Warnings are kept out of the error log too.
+      MODSEC_AUDIT_LOG_PARTS: AHZ
+      LOGLEVEL: error
+    networks:
+      - cand_edge
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: offerdesk-nginx
+    restart: unless-stopped
+    depends_on:
+      - oauth2-proxy
+    ports:
+      - "127.0.0.1:8443:8443"   # staff door: device certificate + Google login. Tailscale Funnel forwards raw TCP here (--tcp=8443)
+      - "127.0.0.1:8444:8444"   # candidate door: public portal. Tailscale Funnel forwards HTTPS 443 here (https+insecure://127.0.0.1:8444)
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/snippets:/etc/nginx/snippets:ro        # the strict staff-door settings, shared by the local and the live door
+      - ./nginx/live:/etc/nginx/live:ro                # staff-live.conf (copied from the .example) switches the live staff door on
+      # Mount only what nginx needs. Never mount the CA private key.
+      - ./certs/server:/etc/nginx/certs/server:ro
+      - ./certs/ca/ca.crt:/etc/nginx/certs/ca/ca.crt:ro
+      - ./certs/tailscale:/etc/nginx/certs/tailscale:ro   # the real Let's Encrypt certificate from `tailscale cert`
+    networks:
+      - staff_edge
+      - cand_edge
+
+volumes:
+  pgdata:
+  vaultdata:
+
+networks:
+  # data: databases + the apps that use them. staff_edge: nginx, oauth2-proxy and the staff app ONLY.
+  # cand_edge: nginx, the WAF and the candidate portal ONLY. The portal and WAF therefore cannot reach the staff
+  # app or oauth2-proxy, so nothing on the candidate side can send the staff app forged identity headers.
+  data:
+    name: offerdesk_data
+  staff_edge:
+    name: offerdesk_staff
+  cand_edge:
+    name: offerdesk_candidate
