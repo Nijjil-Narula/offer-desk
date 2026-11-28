@@ -1,0 +1,12 @@
+{% extends "base.html" %}{% import "_ui.html" as ui %}
+{% block title %}Welcome{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-semibold tracking-tight text-slate-900">Welcome</h1>
+<p class="mt-3 text-slate-600"><strong class="font-semibold text-slate-900">{{ org_name }}</strong> has started your offer process. Before we show you anything, we need to confirm this link is really yours.</p>
+<p class="mt-3 text-slate-600">We will email a 6-digit code to the address your recruiter has on file. It takes about a minute.</p>
+{% if error %}<div class="mt-5">{{ ui.alert(error) }}</div>{% endif %}
+<form method="post" action="{{ url_for('send_code', token=token) }}" class="mt-6" x-data="guard" @submit="lock">
+  {{ ui.button("Email me a code", attrs={":disabled": "blocked"}) }}
+</form>
+<p class="mt-4 text-xs text-slate-500">Keep this link private. It cannot be used again once your code is confirmed.</p>
+{% endblock %}

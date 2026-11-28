@@ -1,0 +1,25 @@
+{% extends "base.html" %}{% import "_ui.html" as ui %}
+{% block title %}Your details{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-semibold tracking-tight text-slate-900">Your details</h1>
+<p class="mt-3 text-slate-600">Enter these once. They are used only for your offer letter and, if you join, your employment record.</p>
+{% if error %}<div class="mt-5">{{ ui.alert(error) }}</div>{% endif %}
+
+<form method="post" class="mt-6 space-y-5" novalidate x-data="details" data-errors='{{ errors | tojson }}'
+  @input="refresh" @change="refresh" @focusout="touch" @submit="lock">
+  {{ ui.csrf(csrf_token) }}
+  {{ ui.vfield("permanent_address", "Permanent address", value=form.get("permanent_address", ""), error=errors.get("permanent_address", ""),
+       autocomplete="street-address", maxlength=500, textarea=True) }}
+  {{ ui.vfield("location", "Current city or town", value=form.get("location", ""), error=errors.get("location", ""),
+       autocomplete="address-level2", maxlength=200, hint="Where you live now.") }}
+  {{ ui.vfield("phone", "Phone number", value=form.get("phone", ""), error=errors.get("phone", ""), type="tel",
+       autocomplete="tel-national", inputmode="numeric", maxlength=0, hint="10 digits, numbers only. Do not add +91, spaces or dashes.") }}
+  {{ ui.vfield("email", "Email address", value=form.get("email", ""), error=errors.get("email", ""), type="email",
+       autocomplete="email", maxlength=254, hint="Use an email address you check regularly.") }}
+
+  <div>
+    {{ ui.button("Submit my details", attrs={":disabled": "blocked"}) }}
+    <p x-show="waiting" x-cloak class="mt-2 text-center text-xs text-slate-500">Fill in every field correctly to enable this button.</p>
+  </div>
+</form>
+{% endblock %}

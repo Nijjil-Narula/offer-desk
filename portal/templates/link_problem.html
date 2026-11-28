@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Link problem{% endblock %}
+{% block content %}
+{% set messages = {
+  "expired": ["This link has expired", "Links stay valid for 72 hours. Please ask your recruiter to send you a new one."],
+  "used": ["This link has already been used", "Each link works once. If you were part-way through, ask your recruiter for a new link."],
+  "revoked": ["A newer link has replaced this one", "Please use the most recent email we sent you, or ask your recruiter for a new link."],
+  "locked": ["This link is locked", "Too many incorrect codes were entered, so we locked it to keep your details safe. Please ask your recruiter for a new link."],
+  "invalid_token": ["We cannot find that link", "Check that you copied the whole address from your email, or ask your recruiter to send a new link."]
+} %}
+{% set m = messages.get(reason, messages["invalid_token"]) %}
+<div class="flex h-12 w-12 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+  <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/></svg>
+</div>
+<h1 class="mt-4 text-2xl font-semibold tracking-tight text-slate-900">{{ m[0] }}</h1>
+<p class="mt-3 text-slate-600">{{ m[1] }}</p>
+{% endblock %}

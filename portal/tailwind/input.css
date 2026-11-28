@@ -1,0 +1,29 @@
+/* Source for static/app.css. Rebuild after changing templates:
+   tailwindcss -i portal/tailwind/input.css -o portal/static/app.css --minify   (run from the project root) */
+@import "tailwindcss" source(none);
+@source "../templates";
+
+@theme {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+@layer base {
+  [x-cloak] { display: none !important; }
+  details > summary::-webkit-details-marker { display: none; }
+  details > summary { position: relative; padding-right: 2.5rem; }
+  details > summary::after {
+    content: "+"; position: absolute; right: 1rem; top: 50%; transform: translateY(-50%);
+    font-weight: 600; color: #64748b;
+  }
+  details[open] > summary::after { content: "\2212"; }
+}
+
+/* Fields that are wrong get a red border. The page script and the server both set aria-invalid="true".
+   Not inside a layer, so it beats the Tailwind ring utilities on the same element. */
+input[aria-invalid="true"], textarea[aria-invalid="true"] {
+  box-shadow: inset 0 0 0 2px var(--color-rose-500);
+}
+input[aria-invalid="true"]:focus, textarea[aria-invalid="true"]:focus {
+  box-shadow: inset 0 0 0 2px var(--color-rose-600), 0 0 0 4px rgb(244 63 94 / 0.18);
+}

@@ -1,0 +1,12 @@
+{% extends "base.html" %}{% import "_ui.html" as ui %}
+{% block title %}All done{% endblock %}
+{% block content %}
+<div class="flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">{{ ui.icon_check() }}</div>
+<h1 class="mt-4 text-2xl font-semibold tracking-tight text-slate-900">Thank you, we have your details</h1>
+<p class="mt-3 text-slate-600">Your details are encrypted and stored securely. Your recruiter will now prepare your offer letter.</p>
+<p class="mt-3 text-slate-600">When it is ready you will get an email with a secure link. You can close this window.</p>
+<form method="post" action="{{ url_for('end') }}" class="mt-6" x-data="guard" @submit="lock">
+  {{ ui.csrf(csrf_token) }}
+  {{ ui.button("Sign out now", kind="secondary", attrs={":disabled": "blocked"}) }}
+</form>
+{% endblock %}

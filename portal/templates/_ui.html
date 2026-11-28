@@ -1,0 +1,62 @@
+{# Shared UI pieces. Every class here is a Tailwind utility; the stylesheet is compiled from these templates. #}
+
+{% macro csrf(token) %}<input type="hidden" name="csrf_token" value="{{ token }}">{% endmacro %}
+
+{% macro button(text, kind="primary", name="", value="", attrs={}) %}
+{%- set base = "inline-flex w-full items-center justify-center rounded-xl px-4 py-3 text-sm font-semibold shadow-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50" -%}
+{%- set kinds = {
+  "primary": "bg-indigo-600 text-white hover:bg-indigo-500 focus-visible:ring-indigo-600",
+  "secondary": "bg-white text-slate-700 ring-1 ring-inset ring-slate-300 hover:bg-slate-50 focus-visible:ring-slate-400",
+  "danger": "bg-white text-rose-700 ring-1 ring-inset ring-rose-200 hover:bg-rose-50 focus-visible:ring-rose-400"
+} -%}
+<button type="submit" {% if name %}name="{{ name }}" value="{{ value }}"{% endif %}
+  {% for k, v in attrs.items() %}{{ k }}="{{ v }}" {% endfor %}
+  class="{{ base }} {{ kinds[kind] }}">{{ text }}</button>
+{% endmacro %}
+
+{% macro alert(message) %}
+<div role="alert" class="rounded-xl bg-rose-50 p-4 text-sm text-rose-800 ring-1 ring-inset ring-rose-200">{{ message }}</div>
+{% endmacro %}
+
+{% macro field(name, label, value="", type="text", autocomplete="off", required=True, hint="", inputmode="", maxlength=200) %}
+<div>
+  <label for="{{ name }}" class="block text-sm font-medium text-slate-700">{{ label }}{% if not required %} <span class="font-normal text-slate-400">(optional)</span>{% endif %}</label>
+  <input id="{{ name }}" name="{{ name }}" type="{{ type }}" value="{{ value }}" autocomplete="{{ autocomplete }}"
+    {% if inputmode %}inputmode="{{ inputmode }}"{% endif %} maxlength="{{ maxlength }}" {% if required %}required{% endif %}
+    class="mt-1.5 block w-full rounded-xl border-0 bg-white px-3.5 py-2.5 text-slate-900 shadow-sm ring-1 ring-inset ring-slate-300 placeholder:text-slate-400 focus:ring-2 focus:ring-inset focus:ring-indigo-600 sm:text-sm">
+  {% if hint %}<p class="mt-1.5 text-xs text-slate-500">{{ hint }}</p>{% endif %}
+</div>
+{% endmacro %}
+
+{% macro textarea(name, label, value="", autocomplete="off", required=True, rows=3, maxlength=500) %}
+<div>
+  <label for="{{ name }}" class="block text-sm font-medium text-slate-700">{{ label }}</label>
+  <textarea id="{{ name }}" name="{{ name }}" rows="{{ rows }}" maxlength="{{ maxlength }}" autocomplete="{{ autocomplete }}" {% if required %}required{% endif %}
+    class="mt-1.5 block w-full rounded-xl border-0 bg-white px-3.5 py-2.5 text-slate-900 shadow-sm ring-1 ring-inset ring-slate-300 placeholder:text-slate-400 focus:ring-2 focus:ring-inset focus:ring-indigo-600 sm:text-sm">{{ value }}</textarea>
+</div>
+{% endmacro %}
+
+{% macro icon_check() %}
+<svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 13l4 4L19 7"/></svg>
+{% endmacro %}
+
+{# A form field with live validation. The page script (app.js, component "details") keeps `shown` and `bad` up to date;
+   the server fills `error` after a failed submit. Red border comes from aria-invalid="true" (see input.css). #}
+{% macro vfield(name, label, value="", error="", type="text", autocomplete="off", inputmode="", maxlength=200, hint="", textarea=False, rows=3) %}
+<div>
+  <label for="{{ name }}" class="block text-sm font-medium text-slate-700">{{ label }}</label>
+  {% if textarea %}
+  <textarea id="{{ name }}" name="{{ name }}" rows="{{ rows }}" maxlength="{{ maxlength }}" autocomplete="{{ autocomplete }}" required
+    x-ref="{{ name }}" :aria-invalid="bad.{{ name }}" aria-describedby="{{ name }}-error" {% if error %}aria-invalid="true"{% endif %}
+    class="mt-1.5 block w-full rounded-xl border-0 bg-white px-3.5 py-2.5 text-slate-900 shadow-sm ring-1 ring-inset ring-slate-300 placeholder:text-slate-400 focus:ring-2 focus:ring-inset focus:ring-indigo-600 sm:text-sm">{{ value }}</textarea>
+  {% else %}
+  <input id="{{ name }}" name="{{ name }}" type="{{ type }}" value="{{ value }}" autocomplete="{{ autocomplete }}" required
+    {% if inputmode %}inputmode="{{ inputmode }}"{% endif %} {% if maxlength %}maxlength="{{ maxlength }}"{% endif %}
+    x-ref="{{ name }}" :aria-invalid="bad.{{ name }}" aria-describedby="{{ name }}-error" {% if error %}aria-invalid="true"{% endif %}
+    class="mt-1.5 block w-full rounded-xl border-0 bg-white px-3.5 py-2.5 text-slate-900 shadow-sm ring-1 ring-inset ring-slate-300 placeholder:text-slate-400 focus:ring-2 focus:ring-inset focus:ring-indigo-600 sm:text-sm">
+  {% endif %}
+  {% if hint %}<p class="mt-1.5 text-xs text-slate-500">{{ hint }}</p>{% endif %}
+  <p id="{{ name }}-error" role="alert" x-show="shown.{{ name }}" x-text="shown.{{ name }}"
+    class="mt-1.5 text-xs font-medium text-rose-600 empty:hidden">{{ error }}</p>
+</div>
+{% endmacro %}

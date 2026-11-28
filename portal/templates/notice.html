@@ -1,0 +1,47 @@
+{% extends "base.html" %}{% import "_ui.html" as ui %}
+{% block title %}Before you continue{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-semibold tracking-tight text-slate-900">Before you continue</h1>
+<p class="mt-2 text-sm text-slate-600">{{ letter_label }} &middot; {{ role_title }}</p>
+
+<div class="mt-6">
+  <h2 class="text-sm font-semibold text-slate-900">How we use your personal data</h2>
+  <p class="mt-1 text-xs text-slate-500">Notice version {{ notice_version }}</p>
+  <div class="mt-3 space-y-4 rounded-xl bg-slate-50 p-4 text-sm text-slate-700 ring-1 ring-slate-200">
+    {% for heading, text in sections %}
+    <div><h3 class="font-semibold text-slate-900">{{ heading }}</h3><p class="mt-1">{{ text }}</p></div>
+    {% endfor %}
+  </div>
+</div>
+
+{% if error %}<div class="mt-6">{{ ui.alert(error) }}</div>{% endif %}
+
+<form method="post" class="mt-6" x-data="notice" @submit="lock">
+  {{ ui.csrf(csrf_token) }}
+  <label class="flex cursor-pointer items-start gap-3 text-sm text-slate-800">
+    <input type="checkbox" name="consent" value="yes" required x-model="agreed" class="mt-0.5 h-4 w-4 rounded text-indigo-600">
+    <span>I have read the notice above and I consent to {{ org_name }} using my personal data for the purposes it describes.</span>
+  </label>
+  <div class="mt-5">{{ ui.button("Accept and continue", name="action", value="accept", attrs={":disabled": "blocked"}) }}</div>
+
+  <details class="group mt-6 rounded-xl ring-1 ring-slate-200" {% if query_error %}open{% endif %}>
+    <summary class="cursor-pointer list-none px-4 py-3 text-sm font-medium text-slate-700">I have a question</summary>
+    <div class="space-y-3 px-4 pb-4">
+      {% if query_error %}{{ ui.alert(query_error) }}{% endif %}
+      <label for="message" class="sr-only">Your question</label>
+      <textarea id="message" name="message" rows="3" maxlength="1000" x-model="message" placeholder="What would you like to ask?"
+        class="block w-full rounded-xl border-0 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-sm ring-1 ring-inset ring-slate-300 placeholder:text-slate-400 focus:ring-2 focus:ring-inset focus:ring-indigo-600"></textarea>
+      <p class="text-xs text-slate-500"><span x-text="remaining">1000</span> characters left. We will review your question and email you a new link if needed.</p>
+      {{ ui.button("Send my question", kind="secondary", name="action", value="query", attrs={"formnovalidate": "formnovalidate", ":disabled": "queryBlocked"}) }}
+    </div>
+  </details>
+
+  <details class="mt-3 rounded-xl ring-1 ring-slate-200">
+    <summary class="cursor-pointer list-none px-4 py-3 text-sm font-medium text-slate-700">I do not want to continue</summary>
+    <div class="space-y-3 px-4 pb-4">
+      <p class="text-sm text-slate-600">Declining closes your offer process. We will not ask for any more details.</p>
+      {{ ui.button("Decline this offer process", kind="danger", name="action", value="decline", attrs={"formnovalidate": "formnovalidate", ":disabled": "busyOnly"}) }}
+    </div>
+  </details>
+</form>
+{% endblock %}

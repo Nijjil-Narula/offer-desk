@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en" class="h-full">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>{% block title %}Secure portal{% endblock %}{% if org_name %} · {{ org_name }}{% endif %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+  <script defer src="{{ url_for('static', filename='app.js') }}"></script>
+  <script defer src="{{ url_for('static', filename='alpine.csp.min.js') }}"></script>
+</head>
+<body class="min-h-full bg-slate-50 font-sans text-slate-800 antialiased">
+  {% if demo_banner %}
+  <div class="bg-amber-100 px-4 py-2 text-center text-xs font-medium text-amber-900">
+    Demonstration environment: synthetic data only. Do not enter real personal details.
+  </div>
+  {% endif %}
+
+  <header class="border-b border-slate-200 bg-white">
+    <div class="mx-auto flex max-w-xl items-center gap-3 px-4 py-4">
+      <span class="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-600 text-white">
+        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="9" rx="2"/><path d="M8 11V8a4 4 0 118 0v3"/></svg>
+      </span>
+      <div class="min-w-0">
+        <p class="truncate text-sm font-semibold text-slate-900">{{ org_name or "Offer portal" }}</p>
+        <p class="text-xs text-slate-500">Secure offer portal</p>
+      </div>
+    </div>
+  </header>
+
+  <main class="mx-auto w-full max-w-xl px-4 py-8 sm:py-12">
+    {% if step %}
+    {% set labels = ["Verify", "Review", "Your details", "Done"] %}
+    <ol class="mb-6 flex items-center justify-between gap-2" aria-label="Progress">
+      {% for label in labels %}
+      {% set n = loop.index %}
+      <li class="flex flex-1 items-center gap-2 {% if not loop.last %}after:ml-1 after:h-px after:flex-1 after:bg-slate-300{% endif %}">
+        <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold
+          {% if n < step %}bg-indigo-600 text-white{% elif n == step %}bg-white text-indigo-700 ring-2 ring-indigo-600{% else %}bg-slate-200 text-slate-500{% endif %}"
+          {% if n == step %}aria-current="step"{% endif %}>{% if n < step %}&#10003;{% else %}{{ n }}{% endif %}</span>
+        <span class="hidden text-xs font-medium sm:inline {% if n <= step %}text-slate-900{% else %}text-slate-400{% endif %}">{{ label }}</span>
+      </li>
+      {% endfor %}
+    </ol>
+    {% endif %}
+
+    <div class="rounded-2xl bg-white p-6 shadow-sm ring-1 ring-slate-200 sm:p-8">
+      {% block content %}{% endblock %}
+    </div>
+
+    <p class="mt-6 text-center text-xs text-slate-500">
+      Your details are encrypted the moment you submit them.
+    </p>
+  </main>
+</body>
+</html>

@@ -1,0 +1,43 @@
+{% extends "base.html" %}{% import "_ui.html" as ui %}
+{% block title %}Enter your code{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-semibold tracking-tight text-slate-900">Enter your code</h1>
+<p class="mt-3 text-slate-600">We emailed a 6-digit code to you. It expires in 10 minutes. If you cannot see it, check your spam folder.</p>
+
+{% if send_error %}
+  <div class="mt-5">{{ ui.alert(send_error) }}</div>
+{% elif reason == "wrong_code" %}
+  <div class="mt-5">{{ ui.alert("That code is not right. You have " ~ attempts_left ~ (" attempt" if attempts_left == 1 else " attempts") ~ " left before this link locks.") }}</div>
+{% elif reason == "otp_expired" %}
+  <div class="mt-5">{{ ui.alert("That code has expired. Please ask for a new one below.") }}</div>
+{% elif reason == "no_active_otp" %}
+  <div class="mt-5">{{ ui.alert("There is no active code. Please ask for a new one below.") }}</div>
+{% endif %}
+
+<form method="post" action="{{ url_for('verify_submit', token=token) }}" class="mt-6 space-y-4" x-data="otp" @submit="lock">
+  <div>
+    <label for="code" class="sr-only">Verification code</label>
+    <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required autofocus
+      x-ref="code" @input="clean" placeholder="000000"
+      class="block w-full rounded-xl border-0 bg-white px-3.5 py-3 text-center font-mono text-3xl tracking-[0.5em] text-slate-900 shadow-sm ring-1 ring-inset ring-slate-300 placeholder:text-slate-300 focus:ring-2 focus:ring-inset focus:ring-indigo-600">
+  </div>
+  {{ ui.button("Confirm code", attrs={":disabled": "blocked"}) }}
+</form>
+
+{% if resend_blocked %}
+<div class="mt-4 rounded-xl bg-slate-50 p-4 text-sm text-slate-600 ring-1 ring-slate-200">
+  You have used all the codes available for this link. If your latest code does not work, please ask your recruiter to send you a new link.
+</div>
+{% else %}
+{% if too_soon %}<div class="mt-5">{{ ui.alert("Please wait before asking for another code. The timer below shows how long.") }}</div>{% endif %}
+<form method="post" action="{{ url_for('send_code', token=token) }}" class="mt-3" x-data="resend" data-wait="{{ resend_wait or 0 }}" @submit="lock">
+  {% set base_attrs = {":disabled": "blocked", "x-text": "label"} %}
+  {% if resend_wait %}
+    {{ ui.button("Send a new code in " ~ ("%d:%02d" % (resend_wait // 60, resend_wait % 60)), kind="secondary", attrs={"disabled": "disabled", ":disabled": "blocked", "x-text": "label"}) }}
+  {% else %}
+    {{ ui.button("Send me a new code", kind="secondary", attrs=base_attrs) }}
+  {% endif %}
+  <p class="mt-2 text-center text-xs text-slate-500">You can ask for up to 3 new codes. Each wait is longer: 1 minute, then 4, then 10.</p>
+</form>
+{% endif %}
+{% endblock %}

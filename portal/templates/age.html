@@ -1,0 +1,24 @@
+{% extends "base.html" %}{% import "_ui.html" as ui %}
+{% block title %}Your age{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-semibold tracking-tight text-slate-900">One quick question</h1>
+<p class="mt-3 text-slate-600">This role may be open to students. If you are under 18, the law requires a parent or guardian to give consent before we can collect your details.</p>
+{% if error %}<div class="mt-5">{{ ui.alert(error) }}</div>{% endif %}
+<form method="post" class="mt-6" x-data="guard" @submit="lock">
+  {{ ui.csrf(csrf_token) }}
+  <fieldset>
+    <legend class="text-sm font-medium text-slate-700">Are you 18 or older?</legend>
+    <div class="mt-3 space-y-3">
+      <label class="flex cursor-pointer items-center gap-3 rounded-xl p-4 ring-1 ring-inset ring-slate-300 has-[:checked]:bg-indigo-50 has-[:checked]:ring-2 has-[:checked]:ring-indigo-600">
+        <input type="radio" name="age" value="adult" required class="h-4 w-4 text-indigo-600">
+        <span class="text-sm text-slate-800">Yes, I am 18 or older</span>
+      </label>
+      <label class="flex cursor-pointer items-center gap-3 rounded-xl p-4 ring-1 ring-inset ring-slate-300 has-[:checked]:bg-indigo-50 has-[:checked]:ring-2 has-[:checked]:ring-indigo-600">
+        <input type="radio" name="age" value="minor" required class="h-4 w-4 text-indigo-600">
+        <span class="text-sm text-slate-800">No, I am under 18</span>
+      </label>
+    </div>
+  </fieldset>
+  <div class="mt-6">{{ ui.button("Continue", attrs={":disabled": "blocked"}) }}</div>
+</form>
+{% endblock %}
