@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Review · {{ c.rotating_case_ref }}{% endblock %}
+{% block body %}
+<div class="mb-4 flex flex-wrap items-baseline gap-3">
+  <h1 class="text-xl font-semibold">Review and edit <span class="font-mono text-base text-slate-500">{{ c.rotating_case_ref }}</span></h1>
+  <span class="text-sm text-slate-600">Showing version {{ v.version }} ({{ v.kind.title() }})</span>
+  <a class="text-sm underline" target="_blank" rel="noopener" href="{{ url_for('draft_pdf', case_id=c.case_id, version=v.version) }}">Open PDF</a>
+  <a class="text-sm underline" href="{{ url_for('case_page', case_id=c.case_id) }}">Back to the case</a>
+</div>
+{% if errors %}<div class="mb-4 rounded-md border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800" role="alert"><p class="font-medium">Not saved:</p><ul class="ml-5 list-disc">{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
+{% if c.status == 'PENDING_APPROVAL' %}<p class="mb-4 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">This version is waiting for approval. <strong>Saving an edit cancels that submission</strong> and returns the case to draft.</p>{% endif %}
+{% for f in v.validation %}{% if f.level == 'warning' %}<p class="mb-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">{{ FINDING_TEXT.get(f.code, f.code) }}</p>{% endif %}{% endfor %}
+
+{% if v.deviations %}
+<h2 class="mb-2 mt-4 text-base font-semibold">Changes from the machine draft: each needs a reason code and a note</h2>
+<form method="post" action="{{ url_for('save_reasons', case_id=c.case_id) }}" class="mb-6 space-y-3">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {% for d in v.deviations %}
+  <div class="rounded-lg border bg-white p-4 {{ 'border-emerald-200' if d.coded else 'border-amber-300' }}">
+    <div class="mb-2 flex flex-wrap items-center gap-2 text-sm">
+      <span class="font-medium">Change {{ d.ordinal }}</span><span class="rounded-full bg-slate-100 px-2 py-0.5 text-xs">{{ d.change_type.title() }}</span>
+      <span class="text-slate-600">{{ d.clause_key }}</span>
+      {% if d.coded %}<span class="ml-auto rounded-full bg-emerald-100 px-2 py-0.5 text-xs text-emerald-800">Reason: {{ d.reason_code.replace('_', ' ').title() }}</span>{% else %}<span class="ml-auto rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800">Needs a reason</span>{% endif %}
+    </div>
+    <div class="grid gap-3 text-sm md:grid-cols-2">
+      <div><p class="mb-1 text-xs uppercase tracking-wide text-slate-500">Before</p><pre class="whitespace-pre-wrap rounded bg-rose-50 p-2 font-sans">{{ d.before or '(nothing)' }}</pre></div>
+      <div><p class="mb-1 text-xs uppercase tracking-wide text-slate-500">After</p><pre class="whitespace-pre-wrap rounded bg-emerald-50 p-2 font-sans">{{ d.after or '(removed)' }}</pre></div>
+    </div>
+    <div class="mt-3 grid gap-3 sm:grid-cols-3">
+      <div><label for="reason_{{ d.ordinal }}" class="block text-xs font-medium text-slate-600">Reason code</label>
+        <select id="reason_{{ d.ordinal }}" name="reason_{{ d.ordinal }}" class="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm">
+          <option value="">Choose…</option>{% for rc in REASON_CODES %}<option value="{{ rc }}" {{ 'selected' if d.reason_code == rc }}>{{ rc.replace('_', ' ').title() }}</option>{% endfor %}</select></div>
+      <div class="sm:col-span-2"><label for="note_{{ d.ordinal }}" class="block text-xs font-medium text-slate-600">Note (10–500 characters)</label>
+        <textarea id="note_{{ d.ordinal }}" name="note_{{ d.ordinal }}" rows="2" maxlength="500" class="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm">{{ d.note or '' }}</textarea></div>
+    </div>
+  </div>
+  {% endfor %}
+  <button class="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium hover:bg-slate-100">Save reasons</button>
+</form>
+{% endif %}
+
+{% if c.status == 'DRAFT_READY' %}
+<form method="post" action="{{ url_for('submit', case_id=c.case_id) }}" class="mb-8">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <button class="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700">Submit version {{ v.version }} for approval</button>
+  <span class="ml-2 text-xs text-slate-500">{{ 'Every change above needs a reason first.' if v.deviations else 'No changes from the machine draft.' }}</span>
+</form>
+{% endif %}
+
+<h2 class="mb-1 text-base font-semibold">Letter text</h2>
+<p class="mb-2 text-sm text-slate-600">Edit the words of any clause. The candidate's name, email, contact, the designation, notice period, duration, pay, date of issuance and the organisation's letterhead are checked against the record and cannot be changed here. Saving creates a new version and a new PDF.</p>
+<form method="post" action="{{ url_for('save_edit', case_id=c.case_id) }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label for="markdown" class="sr-only">Letter text</label>
+  <textarea id="markdown" name="markdown" rows="28" spellcheck="true" class="w-full rounded-md border border-slate-300 bg-white p-3 font-mono text-xs leading-5">{{ text }}</textarea>
+  <button class="mt-2 rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium hover:bg-slate-100">Save edit as a new version</button>
+</form>
+{% endblock %}

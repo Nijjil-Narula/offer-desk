@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}New case · Offer Desk{% endblock %}
+{% macro field(name, label, type='text', hint='', disabled=False, min='', max='', inputmode='') %}
+<div>
+  <label for="{{ name }}" class="block text-sm font-medium text-slate-700">{{ label }}</label>
+  <input id="{{ name }}" name="{{ name }}" type="{{ type }}" value="{{ '' if disabled else values.get(name, '') }}"
+         {{ 'disabled' if disabled }} {{ ('min="' ~ min ~ '"') | safe if min }} {{ ('max="' ~ max ~ '"') | safe if max }} {{ ('inputmode="' ~ inputmode ~ '"') | safe if inputmode }}
+         {{ 'aria-invalid="true"' | safe if errors.get(name) }}
+         class="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400">
+  {% if hint %}<p class="mt-1 text-xs text-slate-500">{{ hint }}</p>{% endif %}
+  {% if errors.get(name) %}<p class="mt-1 text-xs text-rose-700">{{ errors[name] }}</p>{% endif %}
+</div>
+{% endmacro %}
+{% block body %}
+<h1 class="mb-1 text-xl font-semibold">New case</h1>
+<p class="mb-4 text-sm text-slate-600">Only letter types with a live master template for the organisation are offered. The candidate receives a secure link by email and enters their own phone number. You can upload a PDF resume to fill the name, email, designation and notice period; nothing from the resume is stored.</p>
+{% if errors.form %}<p class="mb-4 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800" role="alert">{{ errors.form }}</p>{% endif %}
+{% if errors.resume %}<p class="mb-4 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800" role="alert">{{ errors.resume }}</p>{% endif %}
+{% if resume_note %}
+<div class="mb-4 rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900" role="status">
+  {% if resume_note.filled %}<p><strong>Filled from the resume:</strong> {{ resume_note.filled | join(', ') }}. Please check each one.</p>{% else %}<p>The resume was read, but nothing new could be filled.</p>{% endif %}
+  {% if resume_note.missing %}<p class="mt-1">Not found in the resume (type these): {{ resume_note.missing | join(', ') }}.</p>{% endif %}
+  {% if resume_note.notice_found %}<p class="mt-1 text-amber-900">The notice period came from the resume, where it is usually the candidate's <em>current</em> employer's notice. Confirm it is the notice you want in this letter.</p>{% endif %}
+</div>
+{% endif %}
+<form method="post" action="{{ url_for('create_case') }}" enctype="multipart/form-data" class="max-w-2xl space-y-4 rounded-lg border border-slate-200 bg-white p-5" data-new-case data-resume-action="{{ url_for('resume_upload') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <div>
+    <label for="pair" class="block text-sm font-medium text-slate-700">Organisation and letter type</label>
+    <select id="pair" name="pair" data-pay-sync class="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm">
+      {% for p in pairs %}<option value="{{ p.value }}" {{ 'selected' if p.value == values.get('pair') }}>{{ p.label }}</option>{% endfor %}
+    </select>
+    {% if errors.pair %}<p class="mt-1 text-xs text-rose-700">{{ errors.pair }}</p>{% endif %}
+  </div>
+  <div class="grid gap-4 sm:grid-cols-2">
+    {{ field('candidate_name', 'Candidate name') }}
+    {{ field('candidate_email', 'Email', 'email', 'The secure link goes here.') }}
+    {{ field('designation', 'Designation') }}
+    {{ field('notice_period_days', 'Notice period (days)', 'text', 'Leave blank for the policy default. It is printed as, for example, “60 calendar days”.', inputmode='numeric') }}
+    {{ field('joining_date', 'Joining date', 'date', 'Today or later.', min=today) }}
+  </div>
+  <fieldset class="rounded-md border border-slate-200 p-4">
+    <legend class="px-1 text-sm font-medium text-slate-700">Pay and term (checked by the Rules Engine)</legend>
+    <div class="grid gap-4 sm:grid-cols-3">
+      {{ field('annual_ctc', 'Annual CTC (₹)', 'text', 'Full-time and fixed-term.', disabled=off.annual_ctc, inputmode='numeric') }}
+      {{ field('stipend_monthly', 'Monthly stipend (₹)', 'text', 'Internship only.', disabled=off.stipend_monthly, inputmode='numeric') }}
+      {{ field('duration_months', 'Duration (months)', 'text', 'Fixed-term and internship.', disabled=off.duration_months, inputmode='numeric') }}
+    </div>
+  </fieldset>
+  <div class="flex flex-wrap items-center gap-3">
+    <button type="button" data-resume-pick hidden class="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium hover:bg-slate-100">Upload resume (PDF)</button>
+    <button class="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700">Create case and email the link</button>
+    <a href="{{ url_for('home') }}" class="text-sm text-slate-600 underline">Cancel</a>
+    <span data-resume-fallback class="flex w-full flex-wrap items-center gap-2 text-sm">
+      <label for="resume">Resume (PDF):</label>
+      <input id="resume" name="resume" type="file" accept="application/pdf,.pdf" data-resume-input class="text-sm">
+      <button formaction="{{ url_for('resume_upload') }}" class="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm hover:bg-slate-100">Read resume</button>
+    </span>
+  </div>
+  <p class="text-xs text-rose-700" data-resume-error hidden></p>
+</form>
+{% endblock %}

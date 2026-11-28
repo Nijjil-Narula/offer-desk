@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en" class="h-full">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>{% block title %}Offer Desk{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='desk.css') }}">
+  <script defer src="{{ url_for('static', filename='desk.js') }}"></script>
+</head>
+<body class="min-h-full bg-slate-50 font-sans text-slate-800 antialiased">
+  <header class="border-b border-slate-200 bg-white">
+    <div class="mx-auto flex max-w-6xl items-center justify-between px-4 py-3">
+      <a href="{{ url_for('home') }}" class="text-lg font-semibold text-slate-900">Offer Desk</a>
+      {% if who %}
+      <div class="text-sm text-slate-600">
+        <span class="rounded-full bg-slate-100 px-2 py-0.5 font-medium">{{ 'Talent acquisition' if who.role == 'TA' else 'Approver' }}</span>
+        <span class="ml-2">{{ who.email }}</span>
+      </div>
+      {% endif %}
+    </div>
+  </header>
+  {% if who and portal_local %}
+  <div class="border-b border-amber-300 bg-amber-50" role="alert">
+    <p class="mx-auto max-w-6xl px-4 py-2 text-sm text-amber-900"><strong>Candidate links point to this computer only.</strong>
+      They are built as <span class="font-mono">{{ portal_base_url }}</span>, which opens only on the machine you are using. A link emailed to anyone else will not open for them.
+      To let someone else use it, set <span class="font-mono">PORTAL_BASE_URL</span> in <span class="font-mono">.env</span> to a public https address and restart.</p>
+  </div>
+  {% endif %}
+  <main class="mx-auto max-w-6xl px-4 py-6">
+    {% if flash %}<p class="mb-4 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800" role="status">{{ flash }}</p>{% endif %}
+    {% block body %}{% endblock %}
+  </main>
+</body>
+</html>

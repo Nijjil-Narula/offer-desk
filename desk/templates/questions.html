@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Candidate question · Offer Desk{% endblock %}
+{% block body %}
+<h1 class="mb-1 text-xl font-semibold">Candidate question <span class="font-mono text-base text-slate-500">{{ c.rotating_case_ref }}</span></h1>
+<p class="mb-4 text-sm text-slate-600">Reading this was logged. Reply to the candidate yourself, then mark it answered: they get a fresh secure link.</p>
+<div class="mb-6 space-y-3">
+  {% for q in qs %}
+  <blockquote class="rounded-lg border border-slate-200 bg-white p-4 text-sm">
+    <p class="whitespace-pre-wrap">{{ q.message }}</p>
+    <footer class="mt-2 text-xs text-slate-500">Asked {{ q.created_at|ist }}{% if q.answered_at %} · answered {{ q.answered_at|ist }}{% endif %}</footer>
+  </blockquote>
+  {% else %}<p class="text-sm text-slate-500">No question on file.</p>{% endfor %}
+</div>
+{% if c.status == 'QUERIED' %}
+<form method="post" action="{{ url_for('answered', case_id=c.case_id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <button class="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700">Mark answered and send a fresh link</button></form>
+{% endif %}
+<p class="mt-4"><a class="text-sm underline" href="{{ url_for('case_page', case_id=c.case_id) }}">Back to the case</a></p>
+{% endblock %}

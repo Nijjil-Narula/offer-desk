@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Cases · Offer Desk{% endblock %}
+{% block body %}
+<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+  <h1 class="text-xl font-semibold">Cases <span class="text-sm font-normal text-slate-500">({{ rows|length }}{{ ' shown' if status }})</span></h1>
+  <div class="flex items-center gap-3">
+    <form method="get" class="flex items-center gap-2">
+      <label for="status" class="text-sm text-slate-600">Status</label>
+      <select id="status" name="status" data-autosubmit class="rounded-md border border-slate-300 bg-white px-2 py-1 text-sm">
+        <option value="">All ({{ counts.values()|sum }})</option>
+        {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if s == status }}>{{ STATUS_LABEL.get(s, s) }} ({{ counts.get(s, 0) }})</option>{% endfor %}
+      </select>
+      <noscript><button class="rounded-md border border-slate-300 bg-white px-3 py-1 text-sm hover:bg-slate-100">Filter</button></noscript>
+    </form>
+    {% if who.role == 'TA' %}<a href="{{ url_for('new_case') }}" class="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-700">New case</a>{% endif %}
+  </div>
+</div>
+<div class="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+  <table class="min-w-full text-left text-sm">
+    <thead class="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+      <tr><th class="px-3 py-2">Reference</th><th class="px-3 py-2">Organisation</th><th class="px-3 py-2">Letter</th><th class="px-3 py-2">Designation</th><th class="px-3 py-2">Status</th><th class="px-3 py-2">Updated</th></tr>
+    </thead>
+    <tbody class="divide-y divide-slate-100">
+    {% for r in rows %}
+      <tr class="hover:bg-slate-50">
+        <td class="px-3 py-2 font-mono"><a class="text-slate-900 underline" href="{{ url_for('case_page', case_id=r.case_id) }}">{{ r.rotating_case_ref }}</a></td>
+        <td class="px-3 py-2">{{ r.legal_name }}</td>
+        <td class="px-3 py-2">{{ r.type_label }}</td>
+        <td class="px-3 py-2">{{ r.role_title }}</td>
+        <td class="px-3 py-2">
+          {% set tone = {'DETAILS_SUBMITTED': 'bg-violet-100 text-violet-800', 'DRAFT_READY': 'bg-sky-100 text-sky-800', 'PENDING_APPROVAL': 'bg-amber-100 text-amber-800', 'APPROVED': 'bg-emerald-100 text-emerald-800', 'ACCEPTED': 'bg-emerald-100 text-emerald-800', 'BLOCKED_NO_MASTER_TEMPLATE': 'bg-rose-100 text-rose-800', 'DECLINED': 'bg-slate-200 text-slate-700', 'ERASED': 'bg-slate-200 text-slate-700', 'PARENTAL_CONSENT_REQUIRED': 'bg-rose-100 text-rose-800', 'QUERIED': 'bg-amber-100 text-amber-800'} %}
+          <span class="rounded-full px-2 py-0.5 text-xs font-medium {{ tone.get(r.status, 'bg-slate-100 text-slate-700') }}">{{ STATUS_LABEL.get(r.status, r.status) }}</span>
+        </td>
+        <td class="px-3 py-2 text-slate-500">{{ r.updated_at|ist }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="px-3 py-6 text-center text-slate-500">{{ 'No cases with this status.' if status else 'No cases yet.' }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+<p class="mt-2 text-xs text-slate-500">Newest activity first. Times are in Indian Standard Time. Names and pay are never shown in this list.</p>
+{% endblock %}

@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}{{ c.rotating_case_ref }} · Offer Desk{% endblock %}
+{% macro post(action, label, tone='border-slate-300 bg-white hover:bg-slate-100') %}
+<form method="post" action="{{ action }}" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <button class="rounded-md border px-3 py-1.5 text-sm font-medium {{ tone }}">{{ label }}</button></form>
+{% endmacro %}
+{% block body %}
+{% if nolink %}<p class="mb-4 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">The case was created but the email could not be sent. Use “Resend link” once email works.</p>{% endif %}
+<div class="mb-4 flex flex-wrap items-baseline gap-3">
+  <h1 class="font-mono text-xl font-semibold">{{ c.rotating_case_ref }}</h1>
+  <span class="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">{{ STATUS_LABEL.get(c.status, c.status) }}</span>
+</div>
+<dl class="mb-6 grid gap-x-6 gap-y-2 rounded-lg border border-slate-200 bg-white p-4 text-sm sm:grid-cols-2">
+  <div><dt class="text-slate-500">Organisation</dt><dd>{{ c.legal_name }}</dd></div>
+  <div><dt class="text-slate-500">Letter</dt><dd>{{ c.type_label }}</dd></div>
+  <div><dt class="text-slate-500">Designation</dt><dd>{{ c.role_title }}</dd></div>
+  <div><dt class="text-slate-500">Salary band</dt><dd>{{ c.salary_band_label or '—' }}</dd></div>
+  <div><dt class="text-slate-500">Created by</dt><dd>{{ c.created_by }}</dd></div>
+  <div><dt class="text-slate-500">Candidate</dt><dd>{% if revealed %}{{ revealed.name }} <span class="text-xs text-slate-500">(this view was logged)</span>{% else %}hidden{% endif %}</dd></div>
+</dl>
+
+{% if who.role == 'TA' %}
+  {% if c.status in ('ACCEPTED', 'ERASED') %}
+    <p class="mb-6 rounded-md border border-slate-200 bg-white p-4 text-sm text-slate-700">
+      {% if c.status == 'ACCEPTED' %}The candidate accepted. The TA no longer has access to this person's data (DPDP Act S.7(i)); the record moves to HR.{% else %}This case's personal data has been erased.{% endif %}</p>
+  {% else %}
+  <div class="mb-6 flex flex-wrap gap-2">
+    {% if not revealed %}{{ post(url_for('reveal', case_id=c.case_id), 'Show candidate name') }}{% endif %}
+    {% if c.status in ('CREATED', 'LINK_SENT', 'QUERIED', 'CONSENTED') %}{{ post(url_for('resend_link', case_id=c.case_id), 'Resend secure link') }}{% endif %}
+    {% if c.status == 'QUERIED' %}<a class="rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-sm font-medium text-amber-900 hover:bg-amber-100" href="{{ url_for('questions', case_id=c.case_id) }}">Read the candidate's question</a>{% endif %}
+    {% if c.status in ('DETAILS_SUBMITTED', 'BLOCKED_NO_MASTER_TEMPLATE', 'DRAFT_READY') %}{{ post(url_for('make_draft', case_id=c.case_id), 'Generate draft' if not versions else 'Regenerate draft (discards edits)', 'border-slate-900 bg-slate-900 text-white hover:bg-slate-700') }}{% endif %}
+    {% if versions and c.status in ('DRAFT_READY', 'PENDING_APPROVAL') %}<a class="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium hover:bg-slate-100" href="{{ url_for('review_page', case_id=c.case_id) }}">Review, edit and submit</a>{% endif %}
+  </div>
+  {% if c.status == 'BLOCKED_NO_MASTER_TEMPLATE' %}<p class="mb-6 rounded-md border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">Drafting is stopped: there is no live master template for this organisation and letter type. A template request is open. Nothing can be adapted by hand.</p>{% endif %}
+  {% if c.status == 'PARENTAL_CONSENT_REQUIRED' %}<p class="mb-6 rounded-md border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">The candidate said they are under 18. No letter can be drafted or sent until verifiable parental consent is recorded (DPDP Act S.9). That process is not built yet.</p>{% endif %}
+  {% endif %}
+  {% if versions %}
+  <h2 class="mb-2 text-base font-semibold">Letter versions</h2>
+  <div class="mb-6 overflow-x-auto rounded-lg border border-slate-200 bg-white">
+    <table class="min-w-full text-left text-sm">
+      <thead class="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th class="px-3 py-2">Version</th><th class="px-3 py-2">Kind</th><th class="px-3 py-2">By</th><th class="px-3 py-2">When</th><th class="px-3 py-2">Fingerprint (SHA-256)</th><th class="px-3 py-2">Notes</th><th class="px-3 py-2"></th></tr></thead>
+      <tbody class="divide-y divide-slate-100">
+      {% for v in versions|reverse %}
+        <tr><td class="px-3 py-2">v{{ v.version }}</td><td class="px-3 py-2">{{ v.kind.title() }}</td><td class="px-3 py-2">{{ v.actor }}</td>
+            <td class="px-3 py-2 text-slate-500">{{ v.created_at|ist }}</td>
+            <td class="px-3 py-2 font-mono text-xs">{{ v.pdf_sha256[:16] }}…</td>
+            <td class="px-3 py-2 text-xs">{% for f in v.validation %}{% if f.level == 'warning' %}<span class="mr-1 block text-amber-800">{{ FINDING_TEXT.get(f.code, f.code) }}</span>{% endif %}{% endfor %}</td>
+            <td class="px-3 py-2">{% if not v.erased_at %}<a class="underline" href="{{ url_for('draft_pdf', case_id=c.case_id, version=v.version) }}" target="_blank" rel="noopener">Open PDF</a>{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+{% endif %}
+
+<h2 class="mb-2 text-base font-semibold">History</h2>
+<ol class="space-y-1 text-sm">
+  {% for t in timeline %}
+  <li class="flex gap-3"><span class="w-40 shrink-0 text-slate-500">{{ t.ts|ist }}</span><span class="font-mono text-xs leading-5">{{ t.action }}</span><span class="text-slate-500">{{ t.actor }}</span></li>
+  {% endfor %}
+</ol>
+{% endblock %}

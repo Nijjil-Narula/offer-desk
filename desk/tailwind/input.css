@@ -1,0 +1,11 @@
+/* Source for static/desk.css. Rebuild after changing templates (from the project root):
+   tailwindcss -i desk/tailwind/input.css -o desk/static/desk.css --minify */
+@import "tailwindcss" source(none);
+@source "../templates";
+
+@theme {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+input[aria-invalid="true"], textarea[aria-invalid="true"] { box-shadow: inset 0 0 0 2px var(--color-rose-500); }
