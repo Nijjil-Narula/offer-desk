@@ -1,0 +1,50 @@
+# secrets and keys - never commit these
+.env
+certs/
+*.key
+*.pem
+*.p12
+*.crt
+oauth2-proxy/allowed-emails.txt
+
+# python
+venv/
+__pycache__/
+*.pyc
+
+# misc
+.DS_Store
+Thumbs.db
+
+# one-time Vault backup keys
+secrets/
+vault-keys*
+
+# additional env and local config files
+.env.*
+!.env.example
+commands.txt
+nginx/live/staff-live.conf
+
+# keys, certs, archives, logs, temp
+*.pfx
+*.jks
+*.log
+*.bak
+*.tmp
+*.zip
+
+# generated outputs and codebase dumps
+drafts_out/
+letter.pdf
+OFFER_DESK_COMPLETE_PROJECT_CODEBASE.*
+
+# tooling, caches, builds, IDEs
+node_modules/
+.pytest_cache/
+.mypy_cache/
+dist/
+build/
+*.egg-info/
+.vscode/
+.idea/

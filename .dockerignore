@@ -1,0 +1,16 @@
+# Keep secrets and bulk out of every image build context.
+.env
+.env.*
+!.env.example
+certs/
+venv/
+.git/
+**/__pycache__/
+*.pem
+*.key
+*.p12
+*.crt
+oauth2-proxy/allowed-emails.txt
+
+# one-time Vault backup keys
+secrets/
