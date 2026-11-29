@@ -1,0 +1,21 @@
+# Deployment override: on a server, RUN the images that CI published; never build there.
+#
+#   export GHCR_OWNER=nijjil-narula                      # lowercase GitHub account that owns the repository
+#   export IMAGE_TAG=<the full commit SHA to deploy>     # CI tags every image with the commit it was built from
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#
+# Never run "docker compose down -v": it deletes the Vault volume and every case becomes unreadable.
+services:
+  app:
+    image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER}/offer-desk/desk:${IMAGE_TAG:?set IMAGE_TAG to a commit SHA}
+    build: !reset null
+  desk:
+    image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER}/offer-desk/desk:${IMAGE_TAG:?set IMAGE_TAG to a commit SHA}
+    build: !reset null
+  desk-check:
+    image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER}/offer-desk/desk:${IMAGE_TAG:?set IMAGE_TAG to a commit SHA}
+    build: !reset null
+  portal:
+    image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER}/offer-desk/portal:${IMAGE_TAG:?set IMAGE_TAG to a commit SHA}
+    build: !reset null
