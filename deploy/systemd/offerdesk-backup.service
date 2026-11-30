@@ -1,0 +1,10 @@
+[Unit]
+Description=Offer Desk nightly backup (database and Vault snapshot)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/offer-desk
+ExecStart=/bin/bash /opt/offer-desk/deploy/backup.sh
+Nice=10

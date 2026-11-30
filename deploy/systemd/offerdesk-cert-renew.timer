@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the Offer Desk staff-door certificate every week
+
+[Timer]
+OnCalendar=Sun *-*-* 21:00:00
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
