@@ -6,6 +6,10 @@
 #   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 # (normally you just run:  bash deploy/deploy.sh <sha>)
 #
+# Memory caps are ceilings, not reservations. They come from measured idle use on the laptop (613 MiB for all eight
+# containers together) with generous headroom, and add up to about 3.0 GiB so one runaway container cannot take the whole 4 GiB server.
+# If a container is ever killed for memory (docker inspect -f '{{.State.OOMKilled}}' <name> prints true), raise its cap here.
+#
 # Never run "docker compose down -v": it deletes the Vault volume and every case becomes unreadable.
 x-logging: &logging
   driver: json-file
@@ -18,6 +22,7 @@ services:
     image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER}/offer-desk/desk:${IMAGE_TAG:?set IMAGE_TAG to a commit SHA}
     build: !reset null
     logging: *logging
+    mem_limit: 768m
   desk:
     image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER}/offer-desk/desk:${IMAGE_TAG:?set IMAGE_TAG to a commit SHA}
     build: !reset null
@@ -28,15 +33,22 @@ services:
     image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER}/offer-desk/portal:${IMAGE_TAG:?set IMAGE_TAG to a commit SHA}
     build: !reset null
     logging: *logging
+    mem_limit: 320m
   postgres:
     logging: *logging
+    mem_limit: 384m
   vault:
     logging: *logging
+    mem_limit: 640m
   vault-unseal:
     logging: *logging
+    mem_limit: 400m
   oauth2-proxy:
     logging: *logging
+    mem_limit: 128m
   waf:
     logging: *logging
+    mem_limit: 320m
   nginx:
     logging: *logging
+    mem_limit: 128m
