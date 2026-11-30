@@ -144,6 +144,11 @@ only roll back across a release that did not change the database.
 | `offerdesk-cert-renew.timer` | every Sunday | renews the staff-door certificate (90-day certificates) and reloads nginx |
 | unattended upgrades | daily | security updates, with a reboot at 03:00 India time only when required |
 | Docker log rotation | always | 10 MB x 5 files per container |
+| Memory caps | always | each long-running container has a ceiling (3.0 GiB in total), so one runaway cannot starve the rest |
+
+## Checking memory
+`docker stats --no-stream` shows what each container uses. Measured at idle on the laptop: 613 MiB for all eight together.
+If a container is ever killed for memory, `docker inspect -f '{{.State.OOMKilled}}' offerdesk-<name>` prints `true`: raise its cap in `docker-compose.prod.yml`.
 
 ## Known limits (be honest about them)
 - One server: if it is down, the system is down. There is no failover.
