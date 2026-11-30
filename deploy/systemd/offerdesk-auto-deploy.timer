@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for a new Offer Desk version every 2 minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=2min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

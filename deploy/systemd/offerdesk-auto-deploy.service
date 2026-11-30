@@ -1,0 +1,12 @@
+[Unit]
+Description=Offer Desk automatic deployment (checks GitHub and deploys a new, fully tested version)
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=__DEPLOY_USER__
+WorkingDirectory=/opt/offer-desk
+ExecStart=/bin/bash /opt/offer-desk/deploy/auto-deploy.sh
+TimeoutStartSec=25min
