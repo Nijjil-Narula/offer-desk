@@ -1,0 +1,9 @@
+[Unit]
+Description=Run the Offer Desk backup every night at 02:00 India time
+
+[Timer]
+OnCalendar=*-*-* 20:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

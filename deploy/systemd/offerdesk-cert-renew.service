@@ -1,0 +1,8 @@
+[Unit]
+Description=Offer Desk: renew the staff-door certificate (Tailscale) and reload nginx
+After=docker.service tailscaled.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/offer-desk
+ExecStart=/bin/bash /opt/offer-desk/deploy/renew-cert.sh
