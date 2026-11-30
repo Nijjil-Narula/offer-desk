@@ -61,10 +61,11 @@ check all three.**
 
 **6. Who may log in, and the live nginx door**
 ```
-printf '%s\n' "ta@example.org" "approver@example.org" > oauth2-proxy/allowed-emails.txt
 cp nginx/live/staff-live.conf.example nginx/live/staff-live.conf
+printf '%s\n' "<first TA email>" "<the approver email>" > oauth2-proxy/allowed-emails.txt
 ```
-Every address here must also be in `STAFF_TA_EMAILS` or `STAFF_APPROVER_EMAILS`. One account holds one role.
+Every address here must also be in `STAFF_TA_EMAILS` or `STAFF_APPROVER_EMAILS` (step 4). One account holds ONE role, and the app refuses to start
+if it is in both. From the first start on, add and remove people with `scripts.staff_manager` (see **Day-to-day** below), never by hand.
 
 **7. Certificates (a new device CA, created on this server)**
 ```
@@ -98,11 +99,7 @@ sudo tailscale funnel --bg --https=443 https+insecure://127.0.0.1:8444     # can
 sudo tailscale funnel --bg --tcp=8443 tcp://127.0.0.1:8443                 # staff door (mutual TLS, ends in nginx)
 tailscale funnel status
 ```
-Then issue each staff member's device certificate:
-```
-.venv/bin/python -m scripts.issue_device_cert --name ta-person-1
-```
-It prints a one-time password. Hand over the `.p12` file and the password through different channels.
+Then give each staff member a device certificate with the certificate manager (see **Day-to-day: people and devices** below).
 
 **12. Verify.** Follow `LIVE_DEMO_RUNBOOK.md` (`scripts/live_verify.py`) against `<host>`. Then log in as a TA from a device with a certificate.
 
@@ -119,28 +116,95 @@ Backups land in `/var/backups/offerdesk` (14 days kept). They are on the same di
 3. The files under `secrets/` (the one-time Vault backup)
 4. The Google OAuth client secret and the mail app password
 
-**15. Reboot test.** `sudo reboot`. After about two minutes: `docker ps` shows everything running, Vault is unsealed, and
+**15. Switch on automatic deployment** (only after steps 10 to 13 work):
+```
+sudo systemctl enable --now offerdesk-auto-deploy.timer
+bash deploy/auto-deploy.sh status
+```
+
+**16. Reboot test.** `sudo reboot`. After about two minutes: `docker ps` shows everything running, Vault is unsealed, and
 `sudo tailscale funnel status` still lists both doors. The staff dashboard must open with a device certificate.
 
 ---
 
-## Every release
-1. Merge on GitHub. Wait for the green run on `main` (it ends with "Publish images").
-2. Copy the full SHA of that commit.
-3. On the server: `cd /opt/offer-desk && bash deploy/deploy.sh <SHA>`
+## Releases are automatic
+Merge on GitHub. About 2 to 5 minutes after CI turns green on `main`, the server deploys that commit by itself. Nothing to copy, nothing to run.
+`deploy/auto-deploy.sh` runs every 2 minutes (a systemd timer) and, for each new commit:
+1. waits until **both images exist** in the registry (CI publishes them only after every check passed);
+2. refuses a commit whose new database migrations contain `DROP`, `TRUNCATE` or `DELETE` until you approve it (`approve <sha>` below);
+3. takes a **backup first**, and does nothing if the backup fails;
+4. runs `deploy.sh` (which pulls the images, migrates the database, restarts, reloads nginx, and waits until the services are healthy);
+5. if the new version is **not healthy it rolls back** to the previous commit, never retries the bad commit, and emails you;
+6. if even the rollback fails it **halts** and emails you that a human is needed.
 
-**Roll back:** run `deploy.sh` again with the previous SHA (the script prints it). Database migrations are not reversed:
-only roll back across a release that did not change the database.
+Set the address that gets those emails (`MAIL_MODE=smtp` must already work):
+`.venv/bin/python -m scripts.set_env DEPLOY_ALERT_EMAIL=you@example.org`. Add `DEPLOY_NOTIFY_SUCCESS=1` to be told about successful deploys too.
+
+```
+bash deploy/auto-deploy.sh status          # what is running, what is newest, and whether anything is paused or halted
+bash deploy/auto-deploy.sh pause           # stop deploying (for example during an event); resume turns it on again
+bash deploy/auto-deploy.sh approve <sha>   # allow a commit that contains destructive database SQL
+bash deploy/auto-deploy.sh retry <sha>     # try again a commit that failed earlier
+journalctl -u offerdesk-auto-deploy -n 50  # what it did
+```
+- **The first deployment on a new server is manual** (step 10): it needs the one-time Vault set-up. Automatic deploys start after it.
+- **A deploy restarts the staff app and the portal**: staff and candidates may see a few seconds of interruption while it happens.
+- **A rollback restores the code, not the database.** The backup taken just before is in `/var/backups/offerdesk`. The email lists any database change
+  the failed version had made. Migrations should be additive (add columns and tables) so the previous code still works with them.
+- **Anything merged to `main` goes live within minutes**, so the GitHub account is now the key to production: use two-factor sign-in or a passkey.
+- To switch the destructive-SQL check off (not recommended): `sudo systemctl edit offerdesk-auto-deploy`, add the two lines
+  `[Service]` and `Environment=AUTO_DEPLOY_ALLOW_DESTRUCTIVE=1`, save.
+- If a release changes `deploy/systemd/*` or `deploy/server-setup.sh`, apply it by hand once: `bash deploy/server-setup.sh` (safe to re-run).
+
+**Manual deploy and rollback** (still available; the same lock stops it from overlapping an automatic run):
+`cd /opt/offer-desk && bash deploy/deploy.sh <full commit SHA>`. To roll back, run it with the previous SHA (it prints it, and keeps it in
+`.git/previous-sha`). `deploy.sh` also tests and reloads nginx, so a changed nginx configuration takes effect (a broken one is refused and the
+old one keeps running). If a release changed files under `vault/`, it prints a note: those are read only at start-up, so at a quiet moment run
+`docker compose restart vault vault-unseal` (Vault comes back sealed and unseals itself within seconds).
+
+## Day-to-day: people and devices
+Two small programs, both run on the server from `/opt/offer-desk`. Neither needs you to edit a file by hand.
+
+**Add or remove a staff member**
+```
+cd /opt/offer-desk && .venv/bin/python -m scripts.staff_manager
+```
+It asks for the email, then whether the person is a **TA** or the **approver**, shows what will change, and asks before applying.
+- There can be many TAs but **only one approver**. A new approver *replaces* the old one (it asks you first).
+- Nobody can be both. There is always at least one TA and one approver, so it refuses a change that would break that.
+- It keeps `.env` and the Google login list in step, restarts the staff app, and records the change in the audit log.
+
+**Give a laptop its certificate**
+```
+cd /opt/offer-desk && .venv/bin/python -m scripts.cert_manager
+```
+It asks for the CA passphrase, then prints a link that works **once**. Open it in a browser on a device that is on your Tailscale network
+(or run `ssh -L 8765:127.0.0.1:8765 <user>@<server>` from your computer, start the tool with `--host 127.0.0.1`, and use the printed link).
+On the page you type a name, and it shows the **expiry date** and the **password** (with a Copy button). Then:
+- **Download .p12**, or **Download and delete from server**
+- **Send by email** (the file only; the password is never in that email)
+- **Send the password on WhatsApp** (opens WhatsApp with the message ready)
+Send the file and the password by **different channels**. The tool closes itself after 20 idle minutes; **Finish and close** does it at once.
+The list on the main page shows every certificate and when it expires, so you can re-issue before the year is up.
+
+Good to know:
+- A person needs three things: a Google account in the login list, a role (both set by `staff_manager`), and a device certificate on their laptop.
+- Certificates last 365 days. A new laptop for the same person is a new certificate with a new name. Phones and tablets are not tested.
+- The website padlock is a normal public certificate, so no CA has to be installed on the device.
+- **When someone leaves:** remove them with `staff_manager`. Access ends immediately. Their certificate cannot be revoked one at a time (a known limit),
+  but it is useless without a login. To invalidate EVERY certificate, replace the CA.
 
 ## Never do this
 - `docker compose down -v` deletes the Vault volume. Every case becomes unreadable for ever.
-- Edit files in `/opt/offer-desk` by hand. Change the repository and redeploy.
+- Edit files in `/opt/offer-desk` by hand (the exceptions are `.env` and the login list, which `scripts.staff_manager` manages). Change the repository and redeploy.
+- Leave `.env.before-*` backup files lying around when you share the folder: they are copies of `.env`. (They are never committed.)
 - Put `.env`, anything under `certs/`, or `secrets/` into Git, a chat or an email.
 
 ## What the jobs do for you
 | Job | When | What |
 |---|---|---|
 | `offerdesk-backup.timer` | every night 02:00 India time | database dump and Vault snapshot, 14 days kept |
+| `offerdesk-auto-deploy.timer` | every 2 minutes | deploys a new tested commit (with backup first, rollback on failure) |
 | `offerdesk-cert-renew.timer` | every Sunday | renews the staff-door certificate (90-day certificates) and reloads nginx |
 | unattended upgrades | daily | security updates, with a reboot at 03:00 India time only when required |
 | Docker log rotation | always | 10 MB x 5 files per container |

@@ -66,9 +66,11 @@ cd "$APP_DIR"
 .venv/bin/pip install --quiet -r requirements.txt
 
 echo "9/9  Scheduled jobs (installed but NOT started: you start them when everything works) and backup folder"
-sudo install -m 644 deploy/systemd/*.service deploy/systemd/*.timer /etc/systemd/system/
+for unit in deploy/systemd/*.service deploy/systemd/*.timer; do
+  sed "s/__DEPLOY_USER__/$(id -un)/g" "$unit" | sudo tee "/etc/systemd/system/$(basename "$unit")" > /dev/null
+done
 sudo systemctl daemon-reload
-sudo install -d -m 700 /var/backups/offerdesk
+sudo install -d -m 700 -o "$(id -un)" -g "$(id -gn)" /var/backups/offerdesk
 
 echo
 echo "Server ready. IMPORTANT: log out and back in now (it activates your Docker permission), then continue with"
