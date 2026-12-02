@@ -1,6 +1,6 @@
-"""Who is staff, and in which role. Identity comes ONLY from headers set by oauth2-proxy (Google login)
-and, when REQUIRE_DEVICE_CERT=true, nginx (device certificate). The app is reachable only through them
-(see docker-compose networks).
+"""Who is staff, and in which role. Identity comes ONLY from headers set by oauth2-proxy (when REQUIRE_STAFF_LOGIN=true)
+and nginx (device certificate, when REQUIRE_DEVICE_CERT=true). When REQUIRE_STAFF_LOGIN=false, nginx strips any
+client-supplied identity headers and routes straight to the app, which assigns the configured TA role without email login.
 
 Separation of duties is a configuration invariant: one Google account can hold ONE role. An account listed as both TA and
 APPROVER makes the app refuse to start, so nobody can approve what they drafted."""
@@ -54,18 +54,29 @@ def roles_from_settings(settings) -> Roles:
     return Roles(ta, ap)
 
 
-def identity_from_headers(headers, roles: Roles, *, require_device_cert: bool = False) -> Optional[Identity]:
-    """Return Identity when oauth2-proxy supplied one valid email that holds a role.
-    When require_device_cert is True, nginx must also have verified a device certificate signed by our CA
-    (X-Device-Verified is exactly "true": nginx sets it itself and overwrites anything a visitor sends)."""
+def identity_from_headers(
+    headers,
+    roles: Roles,
+    *,
+    require_device_cert: bool = False,
+    require_staff_login: bool = False,
+) -> Optional[Identity]:
+    """Return Identity when allowed.
+    - When require_device_cert is True, nginx must have verified a device certificate (X-Device-Verified == "true").
+    - When require_staff_login is True, oauth2-proxy must supply a valid X-Forwarded-Email holding a role.
+    - When require_staff_login is False (sidelined), an empty X-Forwarded-Email defaults to the primary TA account."""
     if require_device_cert and headers.get("X-Device-Verified") != "true":
-        return None
-    email = (headers.get("X-Forwarded-Email") or "").strip().lower()
-    if not _EMAIL.match(email):
         return None
     fp = (headers.get("X-Client-Cert-Fingerprint") or "").strip()
     if not _FP.match(fp):
         fp = ""
+    email = (headers.get("X-Forwarded-Email") or "").strip().lower()
+    if not email:
+        if not require_staff_login:
+            return Identity(sorted(roles.ta)[0], "TA", fp[:100])
+        return None
+    if not _EMAIL.match(email):
+        return None
     if email in roles.ta:
         return Identity(email, "TA", fp[:100])
     if email in roles.approver:

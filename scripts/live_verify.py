@@ -179,8 +179,16 @@ FORGED = {"X-Device-Verified": "true", "X-Forwarded-Email": "forged.staff@exampl
           "Tailscale-Funnel-Request": "?1"}
 
 
-def staff_checks(door: Door, cert, key, expected_redirect: str, tmp: Path, require_device_cert: bool = False) -> None:
-    mode_label = "strict mutual TLS + Google login" if require_device_cert else "Google login (device cert sidelined)"
+def staff_checks(door: Door, cert, key, expected_redirect: str, tmp: Path,
+                 require_device_cert: bool = False, require_staff_login: bool = False) -> None:
+    if require_device_cert and require_staff_login:
+        mode_label = "strict mutual TLS + Google login"
+    elif require_staff_login:
+        mode_label = "Google login (device cert sidelined)"
+    elif require_device_cert:
+        mode_label = "strict mutual TLS (Google login sidelined)"
+    else:
+        mode_label = "open demo mode (device cert & Google login sidelined)"
     print(f"\nStaff dashboard  {door.netloc}  ({mode_label})")
     days, issuer, err = door.certificate_info()
     if err:
@@ -217,24 +225,34 @@ def staff_checks(door: Door, cert, key, expected_redirect: str, tmp: Path, requi
     else:
         record("INFO", "device-certificate mTLS checks skipped (sidelined; pass --require-device-cert when enabled)")
 
-    p, google = follow_to_external(door, cert, key)
-    if not google:
-        check("visitor is sent to Google to sign in", False, f"got {describe(p)} instead of a redirect to Google")
+    if require_staff_login:
+        p, google = follow_to_external(door, cert, key)
+        if not google:
+            check("visitor is sent to Google to sign in", False, f"got {describe(p)} instead of a redirect to Google")
+        else:
+            g = urlparse(google)
+            q = parse_qs(g.query)
+            check("visitor is sent to Google to sign in (accounts.google.com)", g.netloc == "accounts.google.com", g.netloc)
+            got = (q.get("redirect_uri") or [""])[0]
+            check(f"the callback URL is exactly {expected_redirect}", got == expected_redirect,
+                  f"Google would send people back to {got!r}. Fix OAUTH2_PROXY_REDIRECT_URL in .env and add the same URL in Google Cloud Console")
+            check("a Google client id is present in the sign-in request", bool((q.get("client_id") or [""])[0]))
+        p, google = follow_to_external(door, cert, key, headers=FORGED)
+        check("forged identity headers never get past the Google login",
+              bool(google) and urlparse(google).netloc == "accounts.google.com" and not (p.kind == "response" and p.status == 200), describe(p))
+        p = door.request("/oauth2/auth", cert=cert, key=key)
+        check("oauth2-proxy says 'not signed in' (401) to a visitor with no login cookie", p.kind == "response" and p.status == 401, describe(p))
+        p = door.request("/cases/new", method="POST", cert=cert, key=key, body=b"x=1", headers={"Content-Type": "application/x-www-form-urlencoded", **FORGED})
+        check("an unauthenticated POST never reaches the dashboard", p.kind == "response" and p.status != 200 and b"Offer Desk" not in p.body, describe(p))
     else:
-        g = urlparse(google)
-        q = parse_qs(g.query)
-        check("visitor is sent to Google to sign in (accounts.google.com)", g.netloc == "accounts.google.com", g.netloc)
-        got = (q.get("redirect_uri") or [""])[0]
-        check(f"the callback URL is exactly {expected_redirect}", got == expected_redirect,
-              f"Google would send people back to {got!r}. Fix OAUTH2_PROXY_REDIRECT_URL in .env and add the same URL in Google Cloud Console")
-        check("a Google client id is present in the sign-in request", bool((q.get("client_id") or [""])[0]))
-    p, google = follow_to_external(door, cert, key, headers=FORGED)
-    check("forged identity headers never get past the Google login",
-          bool(google) and urlparse(google).netloc == "accounts.google.com" and not (p.kind == "response" and p.status == 200), describe(p))
-    p = door.request("/oauth2/auth", cert=cert, key=key)
-    check("oauth2-proxy says 'not signed in' (401) to a visitor with no login cookie", p.kind == "response" and p.status == 401, describe(p))
-    p = door.request("/cases/new", method="POST", cert=cert, key=key, body=b"x=1", headers={"Content-Type": "application/x-www-form-urlencoded", **FORGED})
-    check("an unauthenticated POST never reaches the dashboard", p.kind == "response" and p.status != 200 and b"Offer Desk" not in p.body, describe(p))
+        record("INFO", "Google login (oauth2-proxy) checks skipped (sidelined; pass --require-staff-login when enabled)")
+        p = door.request("/", cert=cert, key=key)
+        check("staff dashboard opens directly when oauth2-proxy is sidelined", p.kind == "response" and p.status == 200 and b"Offer Desk" in p.body, describe(p))
+        p = door.request("/", cert=cert, key=key, headers=FORGED)
+        check("forged email headers are stripped by nginx and ignored",
+              p.kind == "response" and p.status == 200 and b"forged.staff@example.com" not in p.body, describe(p))
+        p = door.request("/cases/new", method="POST", cert=cert, key=key, body=b"x=1", headers={"Content-Type": "application/x-www-form-urlencoded", **FORGED})
+        check("a POST without a valid CSRF token is still refused (400)", p.kind == "response" and p.status == 400, describe(p))
 
 
 def portal_checks(door: Door, run_waf_script: bool) -> None:
@@ -362,14 +380,19 @@ def config_checks(host: str | None, env_path: Path, expected_redirect: str | Non
     check("email is real SMTP (MAIL_MODE=smtp with SMTP_USER and an app password set)",
           env.get("MAIL_MODE", "").lower() == "smtp" and not placeholder(env.get("SMTP_USER", "")) and not placeholder(env.get("SMTP_APP_PASSWORD", "")), f"MAIL_MODE={env.get('MAIL_MODE', '')!r}")
     require_cert = env.get("REQUIRE_DEVICE_CERT", "").strip().lower() in ("1", "true", "yes", "on")
+    require_login = env.get("REQUIRE_STAFF_LOGIN", "").strip().lower() in ("1", "true", "yes", "on")
     record("INFO", f"REQUIRE_DEVICE_CERT is {'ON (strict mTLS)' if require_cert else 'OFF (device-certificate check sidelined)'}")
+    record("INFO", f"REQUIRE_STAFF_LOGIN is {'ON (Google login via oauth2-proxy)' if require_login else 'OFF (oauth2-proxy sidelined)'}")
     ta = {e.strip().lower() for e in re.split(r"[,;\s]+", env.get("STAFF_TA_EMAILS", "")) if e.strip()}
     ap = {e.strip().lower() for e in re.split(r"[,;\s]+", env.get("STAFF_APPROVER_EMAILS", "")) if e.strip()}
     check("STAFF_TA_EMAILS and STAFF_APPROVER_EMAILS are set and share no account (separation of duties)", bool(ta) and bool(ap) and not (ta & ap), f"TA={len(ta)} approver={len(ap)} shared={sorted(ta & ap)}")
     allow_file = ROOT / "oauth2-proxy" / "allowed-emails.txt"
     allowed = {l.strip().lower() for l in allow_file.read_text(encoding="utf-8-sig").splitlines() if l.strip() and not l.startswith("#")} if allow_file.is_file() else set()
     missing = sorted((ta | ap) - allowed)
-    check("every TA and approver account is in oauth2-proxy/allowed-emails.txt (otherwise Google login refuses them)", allow_file.is_file() and not missing, f"missing: {missing}" if missing else "file not found")
+    if require_login:
+        check("every TA and approver account is in oauth2-proxy/allowed-emails.txt (otherwise Google login refuses them)", allow_file.is_file() and not missing, f"missing: {missing}" if missing else "file not found")
+    elif missing:
+        record("INFO", f"oauth2-proxy sidelined; note these STAFF_* emails are not in allowed-emails.txt yet: {missing}")
     extra = sorted(allowed - (ta | ap))
     if extra:
         record("INFO", f"in allowed-emails.txt but in neither staff list (they can sign in to Google but the app will refuse them): {extra}")
@@ -394,6 +417,10 @@ def config_checks(host: str | None, env_path: Path, expected_redirect: str | Non
           and re.search(r"map\s+\$ssl_client_verify\s+\$device_verified\s*\{[^}]*default\s+\"false\"", main) is not None)
     check("nginx: forged identity headers are stripped (X-Forwarded-Email, X-Auth-Request-Email, Authorization, Tailscale-*)",
           all(re.search(rf'proxy_set_header\s+{h}\s+""', snippet) for h in ("X-Forwarded-Email", "X-Auth-Request-Email", "Authorization", "Tailscale-User-Login")))
+    if require_login:
+        check("nginx: the staff door routes through oauth2-proxy", re.search(r"proxy_pass\s+http://oauth2-proxy:4180\s*;", snippet) is not None)
+    else:
+        check("nginx: oauth2-proxy is sidelined (routes directly to app:5000)", re.search(r"proxy_pass\s+http://app:5000\s*;", snippet) is not None)
     live = nginx_dir / "live" / "staff-live.conf"
     check("nginx: the live staff door is switched on (nginx/live/staff-live.conf exists) and uses the shared strict settings",
           live.is_file() and "staff-common.conf" in live.read_text(encoding="utf-8"))
@@ -441,6 +468,7 @@ def main() -> int:
     ap.add_argument("--client-cert", help="PEM certificate of a valid device (from scripts.issue_device_cert --pem)")
     ap.add_argument("--client-key", help="PEM private key for --client-cert")
     ap.add_argument("--require-device-cert", action="store_true", help="expect strict mTLS device-certificate enforcement on the staff door")
+    ap.add_argument("--require-staff-login", action="store_true", help="expect Google OAuth (oauth2-proxy) enforcement on the staff door")
     ap.add_argument("--expected-redirect", help="default: https://<host>:8443/oauth2/callback")
     ap.add_argument("--connect-ip", help="connect to this IP address but keep the host name for TLS (to test the public Funnel path from the laptop)")
     ap.add_argument("--cafile", help="extra trusted root certificate. Only for testing with a private CA; not needed for Funnel")
@@ -468,7 +496,8 @@ def main() -> int:
             host = args.host
         if staff_url:
             staff_checks(Door(staff_url, args.connect_ip, args.cafile, args.timeout), args.client_cert, args.client_key, expected, Path(tmp),
-                         require_device_cert=args.require_device_cert or bool(args.client_cert))
+                         require_device_cert=args.require_device_cert or bool(args.client_cert),
+                         require_staff_login=args.require_staff_login)
         if portal_url:
             portal_checks(Door(portal_url, args.connect_ip, args.cafile, args.timeout), not args.skip_waf_script)
         if (host or portal_url) and not args.config_only:

@@ -95,7 +95,8 @@ def main() -> int:
     check("without device cert requirement: verified email alone works", staff.identity_from_headers({"X-Forwarded-Email": TA}, roles).role == "TA")
     check("with device cert required: unverified cert gives no identity", staff.identity_from_headers(H(**{"X-Device-Verified": "false"}), roles, require_device_cert=True) is None)
     check("with device cert required: no device header at all gives no identity", staff.identity_from_headers({"X-Forwarded-Email": TA}, roles, require_device_cert=True) is None)
-    check("no email: no identity", staff.identity_from_headers({"X-Device-Verified": "true"}, roles) is None)
+    check("without staff login requirement: empty email falls back to TA", staff.identity_from_headers({"X-Device-Verified": "true"}, roles).role == "TA")
+    check("with staff login required: no email gives no identity", staff.identity_from_headers({"X-Device-Verified": "true"}, roles, require_staff_login=True) is None)
     check("an account outside both lists: no identity", staff.identity_from_headers(H(**{"X-Forwarded-Email": "stranger@example.org"}), roles) is None)
     check("two emails smuggled in one header: no identity", staff.identity_from_headers(H(**{"X-Forwarded-Email": f"{TA}, {AP}"}), roles) is None)
     check("newline in the header: no identity", staff.identity_from_headers(H(**{"X-Forwarded-Email": TA + "\nX-Evil: 1"}), roles) is None)
@@ -257,7 +258,6 @@ def main() -> int:
         d["csrf_token"] = token() if tok is None else tok
         return c.post(path, data=d, base_url=B, headers=hdr(email, **kw))
     check("healthz needs no login", c.get("/healthz", base_url=B).status_code == 200)
-    check("no identity headers: 403", c.get("/", base_url=B).status_code == 403)
     check("unknown Google account: 403", get("/", email="stranger@example.org").status_code == 403)
     check("forged double email header: 403", get("/", **{"X-Forwarded-Email": f"{TA}, {AP}"}).status_code == 403)
     r = get("/")
@@ -267,6 +267,7 @@ def main() -> int:
     sc = " ".join(h.getlist("Set-Cookie"))
     check("CSRF cookie is __Host-, Secure, HttpOnly, SameSite=Strict", CSRF_COOKIE in sc and "Secure" in sc and "HttpOnly" in sc and "SameSite=Strict" in sc)
     check("with device cert sidelined: valid Google account without cert is allowed", get("/", **{"X-Device-Verified": "false"}).status_code == 200)
+    check("with staff login sidelined: no identity headers opens dashboard as TA", c.get("/", base_url=B).status_code == 200)
     import re as _re
     check("no inline script and no external resource in the page (only our own desk.js)", not _re.search(rb"<script(?![^>]*\bsrc=)", r.data) and not _re.search(rb'(src|href|action)\s*=\s*"https?://', r.data) and b'src="/static/desk.js"' in r.data)
     check("Referrer-Policy is same-origin (no-referrer makes Chrome send Origin: null on form posts)", h["Referrer-Policy"] == "same-origin")
@@ -514,6 +515,27 @@ def main() -> int:
             os.environ.pop("REQUIRE_DEVICE_CERT", None)
         else:
             os.environ["REQUIRE_DEVICE_CERT"] = saved
+
+    print("\n5d. Staff-login gate (sidelined by default, strict when REQUIRE_STAFF_LOGIN=true)")
+    check("REQUIRE_STAFF_LOGIN defaults to False (sidelined)", s.require_staff_login is False)
+    check("sidelined mode falls back to primary TA when no email header is present", staff.identity_from_headers({}, roles).email == TA)
+    check("strict login mode rejects empty headers", staff.identity_from_headers({}, roles, require_staff_login=True) is None)
+    login_dash = create_app(settings=dataclasses.replace(s, require_staff_login=True), crypto=crypto, roles=roles, mail_sender=fake_mail)
+    lc_ = login_dash.test_client()
+    check("strict login mode returns 403 with no identity headers", lc_.get("/", base_url=B).status_code == 403)
+    check("strict login mode returns 403 for unknown email", lc_.get("/", base_url=B, headers={"X-Forwarded-Email": "stranger@example.org"}).status_code == 403)
+    check("strict login mode returns 403 for forged double email", lc_.get("/", base_url=B, headers={"X-Forwarded-Email": f"{TA}, {AP}"}).status_code == 403)
+    check("strict login mode accepts valid role email", lc_.get("/", base_url=B, headers={"X-Forwarded-Email": TA}).status_code == 200)
+    saved_l = os.environ.get("REQUIRE_STAFF_LOGIN")
+    try:
+        for val, expect in (("1", True), ("true", True), ("yes", True), ("on", True), ("0", False), ("", False), ("false", False)):
+            os.environ["REQUIRE_STAFF_LOGIN"] = val
+            check(f"REQUIRE_STAFF_LOGIN={val!r} in the environment parses as {expect}", _ls().require_staff_login is expect)
+    finally:
+        if saved_l is None:
+            os.environ.pop("REQUIRE_STAFF_LOGIN", None)
+        else:
+            os.environ["REQUIRE_STAFF_LOGIN"] = saved_l
 
     print("   -- several public addresses (live + local)")
     live_o, local_o = "https://livehost.tail1234.ts.net:8443", "https://localhost:8443"

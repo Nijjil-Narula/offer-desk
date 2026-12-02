@@ -75,7 +75,7 @@ flowchart TB
   1. *Template coverage (P1):* Live templates are SHA-256 locked and restricted to an allow-list of 8 placeholders.
   2. *Reason-coded deviations (P2):* Any staff edit to a machine draft requires a valid reason code and note before submission.
   3. *Fingerprint-locked approval (P3):* Submitting binds the exact edited PDF SHA-256; any subsequent edit voids the submission.
-- **Zero-trust access:** Staff require an allow-listed Google account with single-role separation (TA vs. Approver); CA-signed mTLS device-certificate enforcement is supported and currently sidelined via `REQUIRE_DEVICE_CERT=false` (re-enabled by setting `REQUIRE_DEVICE_CERT=true` and uncommenting mTLS in `nginx/snippets/staff-common.conf` + `docker-compose.yml`). Candidates require a 256-bit one-time link, a 6-digit OTP, and a browser-bound `__Host-` session cookie.
+- **Zero-trust access (toggleable for open demo):** Both CA-signed mTLS (`REQUIRE_DEVICE_CERT=false`) and Google login via `oauth2-proxy` (`REQUIRE_STAFF_LOGIN=false`) are currently sidelined for open demo testing; single-role separation (`STAFF_TA_EMAILS` vs `STAFF_APPROVER_EMAILS`) and nginx forged-header stripping remain active, and both gates can be switched back on via `.env` + `nginx/snippets/staff-common.conf` (+ `docker-compose.yml` `ca.crt` mount). Candidates require a 256-bit one-time link, a 6-digit OTP, and a browser-bound `__Host-` session cookie.
 - **Immutable audit log:** `audit_log` is hash-chained (`sha256(prev_hash + row)`) with PostgreSQL triggers blocking `UPDATE`, `DELETE`, and `TRUNCATE`, and rejects forbidden PII keys.
 
 ---

@@ -76,6 +76,7 @@ jobs:
           cp "$RUNNER_TEMP/nginx-test/certs/server/server-key.pem" "$RUNNER_TEMP/nginx-test/certs/tailscale/live.key"
           cp nginx/live/staff-live.conf.example "$RUNNER_TEMP/nginx-test/live/staff-live.conf"
           docker run --rm \
+            --add-host app:127.0.0.1 \
             --add-host oauth2-proxy:127.0.0.1 \
             -v "$PWD/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" \
             -v "$PWD/nginx/snippets:/etc/nginx/snippets:ro" \

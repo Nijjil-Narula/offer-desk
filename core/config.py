@@ -48,6 +48,7 @@ class Settings:
     staff_approver_emails: str = ""    # comma-separated Google accounts allowed to approve (role APPROVER)
     staff_public_origin: str = "https://localhost:8443"   # the address staff type in the browser (used to check Origin on POSTs)
     require_device_cert: bool = False  # set REQUIRE_DEVICE_CERT=true (and enable mTLS in nginx) to require staff device certs
+    require_staff_login: bool = False  # set REQUIRE_STAFF_LOGIN=true (and route nginx via oauth2-proxy) to require Google login
 
 
 def load_settings(env_file: Path | None = None) -> Settings:
@@ -92,4 +93,5 @@ def load_settings(env_file: Path | None = None) -> Settings:
         staff_approver_emails=merged.get("STAFF_APPROVER_EMAILS", ""),
         staff_public_origin=merged.get("STAFF_PUBLIC_ORIGIN", "https://localhost:8443").rstrip("/"),
         require_device_cert=merged.get("REQUIRE_DEVICE_CERT", "").strip().lower() in ("1", "true", "yes", "on"),
+        require_staff_login=merged.get("REQUIRE_STAFF_LOGIN", "").strip().lower() in ("1", "true", "yes", "on"),
     )

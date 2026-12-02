@@ -99,7 +99,7 @@ sudo tailscale funnel --bg --https=443 https+insecure://127.0.0.1:8444     # can
 sudo tailscale funnel --bg --tcp=8443 tcp://127.0.0.1:8443                 # staff door (mutual TLS, ends in nginx)
 tailscale funnel status
 ```
-Then ask each staff member to sign in with their allow-listed Google account (`scripts.staff_manager`). (Issuing `.p12` device certificates with `scripts.cert_manager` is only needed if you re-enable mTLS.)
+Then open the staff dashboard (`https://<host>:8443`). Note: both Google login (`oauth2-proxy`, `REQUIRE_STAFF_LOGIN=false`) and device certificates (`REQUIRE_DEVICE_CERT=false`) are currently sidelined—keep port 8443 private or re-enable Google login (`REQUIRE_STAFF_LOGIN=true` + `proxy_pass http://oauth2-proxy:4180;` in `nginx/snippets/staff-common.conf`) before exposing 8443 broadly.
 
 **12. Verify.** Follow `LIVE_DEMO_RUNBOOK.md` (`scripts/live_verify.py`) against `<host>`. Then log in as a TA from a device with a certificate.
 
@@ -123,7 +123,7 @@ bash deploy/auto-deploy.sh status
 ```
 
 **16. Reboot test.** `sudo reboot`. After about two minutes: `docker ps` shows everything running, Vault is unsealed, and
-`sudo tailscale funnel status` still lists both doors. The staff dashboard must open after Google login.
+`sudo tailscale funnel status` still lists both doors. The staff dashboard must open.
 
 ---
 
@@ -165,11 +165,15 @@ old one keeps running). If a release changed files under `vault/`, it prints a n
 ## Day-to-day: people and devices
 Two small programs, both run on the server from `/opt/offer-desk`. Neither needs you to edit a file by hand.
 
-**Add or remove a staff member**
+**Add or remove a staff member (used when Google login is enabled)**
 ```
 cd /opt/offer-desk && .venv/bin/python -m scripts.staff_manager
 ```
-It asks for the email, then whether the person is a **TA** or the **approver**, shows what will change, and asks before applying.
+Google login (`oauth2-proxy`) is currently sidelined (`REQUIRE_STAFF_LOGIN=false` and `nginx` routes straight to `app:5000`, so no email is checked). To turn Google login back on:
+1. In `nginx/snippets/staff-common.conf`, swap `proxy_pass http://app:5000;` back to `proxy_pass http://oauth2-proxy:4180;`.
+2. Set `REQUIRE_STAFF_LOGIN=true` in `.env` (`.venv/bin/python -m scripts.set_env REQUIRE_STAFF_LOGIN=true`) and restart `app` and `nginx`.
+
+`staff_manager` asks for the email, then whether the person is a **TA** or the **approver**, shows what will change, and asks before applying.
 - There can be many TAs but **only one approver**. A new approver *replaces* the old one (it asks you first).
 - Nobody can be both. There is always at least one TA and one approver, so it refuses a change that would break that.
 - It keeps `.env` and the Google login list in step, restarts the staff app, and records the change in the audit log.
@@ -193,7 +197,7 @@ Send the file and the password by **different channels**. The tool closes itself
 The list on the main page shows every certificate and when it expires, so you can re-issue before the year is up.
 
 Good to know:
-- Currently, a staff member needs two things: a Google account in the login list and a role (both set by `staff_manager`). If you re-enable mTLS (`REQUIRE_DEVICE_CERT=true`), they also need a device certificate on their laptop.
+- While both `REQUIRE_STAFF_LOGIN` and `REQUIRE_DEVICE_CERT` are sidelined (`false`), no Google login or device certificate is checked on port 8443. Re-enable `REQUIRE_STAFF_LOGIN=true` for Google login (and `REQUIRE_DEVICE_CERT=true` for mTLS device certs).
 - Certificates last 365 days. A new laptop for the same person is a new certificate with a new name. Phones and tablets are not tested.
 - The website padlock is a normal public certificate, so no CA has to be installed on the device.
 - **When someone leaves:** remove them with `staff_manager`. Access ends immediately. Their certificate cannot be revoked one at a time (a known limit),
