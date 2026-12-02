@@ -66,7 +66,7 @@ def state(root: Path):
 def app_would_start(root: Path) -> bool:
     env = read_env(root / ".env")
     try:
-        roles_from_settings(SimpleNamespace(removed_mtls_override="", staff_ta_emails=env.get("STAFF_TA_EMAILS", ""),
+        roles_from_settings(SimpleNamespace(staff_ta_emails=env.get("STAFF_TA_EMAILS", ""),
                                             staff_approver_emails=env.get("STAFF_APPROVER_EMAILS", "")))
         return True
     except RoleConfigError:

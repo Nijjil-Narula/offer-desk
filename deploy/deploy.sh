@@ -71,6 +71,10 @@ main() {
       s="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}no-healthcheck{{end}}' "$c" 2>/dev/null || echo missing)"
       [ "$s" = "healthy" ] || bad=1
     done
+    for c in offerdesk-nginx offerdesk-waf offerdesk-oauth2-proxy; do
+      s="$(docker inspect -f '{{.State.Status}}' "$c" 2>/dev/null || echo missing)"
+      [ "$s" = "running" ] || bad=1
+    done
     [ "$bad" -eq 0 ] && break
     sleep "${HEALTH_SLEEP:-5}"
   done
