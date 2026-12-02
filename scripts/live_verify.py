@@ -179,8 +179,9 @@ FORGED = {"X-Device-Verified": "true", "X-Forwarded-Email": "forged.staff@exampl
           "Tailscale-Funnel-Request": "?1"}
 
 
-def staff_checks(door: Door, cert, key, expected_redirect: str, tmp: Path) -> None:
-    print(f"\nStaff dashboard  {door.netloc}  (strict mutual TLS + Google login)")
+def staff_checks(door: Door, cert, key, expected_redirect: str, tmp: Path, require_device_cert: bool = False) -> None:
+    mode_label = "strict mutual TLS + Google login" if require_device_cert else "Google login (device cert sidelined)"
+    print(f"\nStaff dashboard  {door.netloc}  ({mode_label})")
     days, issuer, err = door.certificate_info()
     if err:
         check("a real, trusted HTTPS certificate is presented on this port", False,
@@ -190,41 +191,45 @@ def staff_checks(door: Door, cert, key, expected_redirect: str, tmp: Path) -> No
     check(f"a real, trusted HTTPS certificate is presented on this port (issuer: {issuer or 'unknown'}, {days:.0f} days left)", days > 0, "expired")
     check("the certificate has more than 14 days left (renew with `tailscale cert`, then restart nginx)", days > 14, f"{days:.0f} days")
 
-    p = door.request("/")
-    check("a visitor WITHOUT a device certificate is refused (400 or a closed connection)", refused(p), f"got {describe(p)}: a stranger must never get a page")
-    p = door.request("/", headers=FORGED)
-    check("...and forged identity headers do not change that", refused(p), f"got {describe(p)}")
-    p = door.request("/oauth2/start")
-    check("...the sign-in address is refused too (no way to start a login without a device certificate)", refused(p), f"got {describe(p)}")
-    p = door.request("/static/desk.css")
-    check("...so is a static file", refused(p), f"got {describe(p)}")
-    stranger = throwaway_client_cert(tmp)
-    if stranger:
-        p = door.request("/", cert=stranger[0], key=stranger[1])
-        check("a certificate from some OTHER CA is refused", refused(p), f"got {describe(p)}")
-    else:
-        skip("a certificate from some OTHER CA is refused", "openssl was not found on this computer")
+    if require_device_cert:
+        p = door.request("/")
+        check("a visitor WITHOUT a device certificate is refused (400 or a closed connection)", refused(p), f"got {describe(p)}: a stranger must never get a page")
+        p = door.request("/", headers=FORGED)
+        check("...and forged identity headers do not change that", refused(p), f"got {describe(p)}")
+        p = door.request("/oauth2/start")
+        check("...the sign-in address is refused too (no way to start a login without a device certificate)", refused(p), f"got {describe(p)}")
+        p = door.request("/static/desk.css")
+        check("...so is a static file", refused(p), f"got {describe(p)}")
+        stranger = throwaway_client_cert(tmp)
+        if stranger:
+            p = door.request("/", cert=stranger[0], key=stranger[1])
+            check("a certificate from some OTHER CA is refused", refused(p), f"got {describe(p)}")
+        else:
+            skip("a certificate from some OTHER CA is refused", "openssl was not found on this computer")
 
-    if not cert:
-        for n in ("a valid device certificate is sent to Google to sign in, with exactly the expected callback URL",
-                  "forged identity headers (with a valid certificate) never get past the Google login",
-                  "oauth2-proxy says 'not signed in' to a visitor with no login cookie",
-                  "an unauthenticated POST never reaches the dashboard"):
-            skip(n, "give --client-cert and --client-key (a PEM pair: issue one with --pem)")
-        return
+        if not cert:
+            for n in ("a valid device certificate is sent to Google to sign in, with exactly the expected callback URL",
+                      "forged identity headers (with a valid certificate) never get past the Google login",
+                      "oauth2-proxy says 'not signed in' to a visitor with no login cookie",
+                      "an unauthenticated POST never reaches the dashboard"):
+                skip(n, "give --client-cert and --client-key (a PEM pair: issue one with --pem)")
+            return
+    else:
+        record("INFO", "device-certificate mTLS checks skipped (sidelined; pass --require-device-cert when enabled)")
+
     p, google = follow_to_external(door, cert, key)
     if not google:
-        check("a valid device certificate is sent to Google to sign in", False, f"got {describe(p)} instead of a redirect to Google")
+        check("visitor is sent to Google to sign in", False, f"got {describe(p)} instead of a redirect to Google")
     else:
         g = urlparse(google)
         q = parse_qs(g.query)
-        check("a valid device certificate is sent to Google to sign in (accounts.google.com)", g.netloc == "accounts.google.com", g.netloc)
+        check("visitor is sent to Google to sign in (accounts.google.com)", g.netloc == "accounts.google.com", g.netloc)
         got = (q.get("redirect_uri") or [""])[0]
         check(f"the callback URL is exactly {expected_redirect}", got == expected_redirect,
               f"Google would send people back to {got!r}. Fix OAUTH2_PROXY_REDIRECT_URL in .env and add the same URL in Google Cloud Console")
         check("a Google client id is present in the sign-in request", bool((q.get("client_id") or [""])[0]))
     p, google = follow_to_external(door, cert, key, headers=FORGED)
-    check("forged identity headers (with a valid certificate) never get past the Google login",
+    check("forged identity headers never get past the Google login",
           bool(google) and urlparse(google).netloc == "accounts.google.com" and not (p.kind == "response" and p.status == 200), describe(p))
     p = door.request("/oauth2/auth", cert=cert, key=key)
     check("oauth2-proxy says 'not signed in' (401) to a visitor with no login cookie", p.kind == "response" and p.status == 401, describe(p))
@@ -356,7 +361,8 @@ def config_checks(host: str | None, env_path: Path, expected_redirect: str | Non
     check("OAUTH2_PROXY_REDIRECT_URL is the live callback", redir == (expected_redirect or redir) and redir.startswith("https://") and redir.endswith("/oauth2/callback"), f"is {redir!r}")
     check("email is real SMTP (MAIL_MODE=smtp with SMTP_USER and an app password set)",
           env.get("MAIL_MODE", "").lower() == "smtp" and not placeholder(env.get("SMTP_USER", "")) and not placeholder(env.get("SMTP_APP_PASSWORD", "")), f"MAIL_MODE={env.get('MAIL_MODE', '')!r}")
-    check("the removed DEMO_RELAX_MTLS option is not in .env (the device certificate is always required)", env.get("DEMO_RELAX_MTLS", "").strip().lower() not in ("1", "true", "yes", "on"))
+    require_cert = env.get("REQUIRE_DEVICE_CERT", "").strip().lower() in ("1", "true", "yes", "on")
+    record("INFO", f"REQUIRE_DEVICE_CERT is {'ON (strict mTLS)' if require_cert else 'OFF (device-certificate check sidelined)'}")
     ta = {e.strip().lower() for e in re.split(r"[,;\s]+", env.get("STAFF_TA_EMAILS", "")) if e.strip()}
     ap = {e.strip().lower() for e in re.split(r"[,;\s]+", env.get("STAFF_APPROVER_EMAILS", "")) if e.strip()}
     check("STAFF_TA_EMAILS and STAFF_APPROVER_EMAILS are set and share no account (separation of duties)", bool(ta) and bool(ap) and not (ta & ap), f"TA={len(ta)} approver={len(ap)} shared={sorted(ta & ap)}")
@@ -376,9 +382,13 @@ def config_checks(host: str | None, env_path: Path, expected_redirect: str | Non
     stripped = {p: re.sub(r"#.*", "", t) for p, t in texts.items()}
     snippet = next((t for p, t in stripped.items() if p.name == "staff-common.conf"), "")
     main = next((t for p, t in stripped.items() if p.name == "nginx.conf"), "")
-    check("nginx: the staff door requires a device certificate (ssl_verify_client on)", re.search(r"ssl_verify_client\s+on\s*;", snippet) is not None)
-    check("nginx: nowhere is client-certificate checking made optional or switched off",
-          not any(re.search(r"ssl_verify_client\s+(optional|optional_no_ca|off)\b", t) for t in stripped.values()))
+    if require_cert:
+        check("nginx: the staff door requires a device certificate (ssl_verify_client on)", re.search(r"ssl_verify_client\s+on\s*;", snippet) is not None)
+        check("nginx: nowhere is client-certificate checking made optional or switched off",
+              not any(re.search(r"ssl_verify_client\s+(optional|optional_no_ca|off)\b", t) for t in stripped.values()))
+    else:
+        check("nginx: device-certificate mTLS is sidelined (not set to optional)",
+              not any(re.search(r"ssl_verify_client\s+(optional|optional_no_ca)\b", t) for t in stripped.values()))
     check("nginx: the device-verified header comes from nginx (X-Device-Verified $device_verified) and defaults to false",
           re.search(r"X-Device-Verified\s+\$device_verified", snippet) is not None
           and re.search(r"map\s+\$ssl_client_verify\s+\$device_verified\s*\{[^}]*default\s+\"false\"", main) is not None)
@@ -390,7 +400,8 @@ def config_checks(host: str | None, env_path: Path, expected_redirect: str | Non
     check("nginx: the local staff door uses the same strict settings", "include /etc/nginx/snippets/staff-common.conf" in main)
     crt, keyf = ROOT / "certs" / "tailscale" / "live.crt", ROOT / "certs" / "tailscale" / "live.key"
     check("the Tailscale certificate and key are in certs/tailscale/ (tailscale cert ...)", crt.is_file() and keyf.is_file())
-    check("the device CA certificate is in place (certs/ca/ca.crt)", (ROOT / "certs" / "ca" / "ca.crt").is_file())
+    if require_cert:
+        check("the device CA certificate is in place (certs/ca/ca.crt)", (ROOT / "certs" / "ca" / "ca.crt").is_file())
     exe = find_openssl()
     if crt.is_file() and exe:
         r = subprocess.run([exe, "x509", "-in", str(crt), "-noout", "-checkend", str(14 * 86400), "-ext", "subjectAltName"], capture_output=True, text=True)
@@ -429,6 +440,7 @@ def main() -> int:
     ap.add_argument("--staff-url", help="override: the staff door, e.g. https://host:8443")
     ap.add_argument("--client-cert", help="PEM certificate of a valid device (from scripts.issue_device_cert --pem)")
     ap.add_argument("--client-key", help="PEM private key for --client-cert")
+    ap.add_argument("--require-device-cert", action="store_true", help="expect strict mTLS device-certificate enforcement on the staff door")
     ap.add_argument("--expected-redirect", help="default: https://<host>:8443/oauth2/callback")
     ap.add_argument("--connect-ip", help="connect to this IP address but keep the host name for TLS (to test the public Funnel path from the laptop)")
     ap.add_argument("--cafile", help="extra trusted root certificate. Only for testing with a private CA; not needed for Funnel")
@@ -455,7 +467,8 @@ def main() -> int:
             staff_url = portal_url = None
             host = args.host
         if staff_url:
-            staff_checks(Door(staff_url, args.connect_ip, args.cafile, args.timeout), args.client_cert, args.client_key, expected, Path(tmp))
+            staff_checks(Door(staff_url, args.connect_ip, args.cafile, args.timeout), args.client_cert, args.client_key, expected, Path(tmp),
+                         require_device_cert=args.require_device_cert or bool(args.client_cert))
         if portal_url:
             portal_checks(Door(portal_url, args.connect_ip, args.cafile, args.timeout), not args.skip_waf_script)
         if (host or portal_url) and not args.config_only:

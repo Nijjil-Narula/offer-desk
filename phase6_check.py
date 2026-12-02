@@ -92,8 +92,9 @@ def main() -> int:
     H = lambda **kw: {"X-Device-Verified": "true", "X-Forwarded-Email": TA, "X-Client-Cert-Fingerprint": "AB:CD", **kw}
     check("TA identity from headers", staff.identity_from_headers(H(), roles).role == "TA")
     check("approver identity from headers", staff.identity_from_headers(H(**{"X-Forwarded-Email": AP.upper()}), roles).role == "APPROVER")
-    check("device certificate not verified: no identity", staff.identity_from_headers(H(**{"X-Device-Verified": "false"}), roles) is None)
-    check("no device header at all: no identity", staff.identity_from_headers({"X-Forwarded-Email": TA}, roles) is None)
+    check("without device cert requirement: verified email alone works", staff.identity_from_headers({"X-Forwarded-Email": TA}, roles).role == "TA")
+    check("with device cert required: unverified cert gives no identity", staff.identity_from_headers(H(**{"X-Device-Verified": "false"}), roles, require_device_cert=True) is None)
+    check("with device cert required: no device header at all gives no identity", staff.identity_from_headers({"X-Forwarded-Email": TA}, roles, require_device_cert=True) is None)
     check("no email: no identity", staff.identity_from_headers({"X-Device-Verified": "true"}, roles) is None)
     check("an account outside both lists: no identity", staff.identity_from_headers(H(**{"X-Forwarded-Email": "stranger@example.org"}), roles) is None)
     check("two emails smuggled in one header: no identity", staff.identity_from_headers(H(**{"X-Forwarded-Email": f"{TA}, {AP}"}), roles) is None)
@@ -257,7 +258,7 @@ def main() -> int:
         return c.post(path, data=d, base_url=B, headers=hdr(email, **kw))
     check("healthz needs no login", c.get("/healthz", base_url=B).status_code == 200)
     check("no identity headers: 403", c.get("/", base_url=B).status_code == 403)
-    check("device certificate not verified: 403", get("/", **{"X-Device-Verified": "false"}).status_code == 403)
+    check("with device cert sidelined: valid Google account without cert is allowed", get("/", **{"X-Device-Verified": "false"}).status_code == 200)
     check("unknown Google account: 403", get("/", email="stranger@example.org").status_code == 403)
     check("forged double email header: 403", get("/", **{"X-Forwarded-Email": f"{TA}, {AP}"}).status_code == 403)
     r = get("/")
@@ -487,37 +488,32 @@ def main() -> int:
     check("the list still works after acceptance", get("/").status_code == 200)
     check("the app refuses to start when one account holds both roles", raises(staff.RoleConfigError, lambda: create_app(settings=S(f"{TA},{AP}", AP), crypto=crypto)))
 
-    print("\n5c. The device-certificate rule is strict: there is no relaxation of any kind")
+    print("\n5c. Device-certificate gate (sidelined by default, strict when REQUIRE_DEVICE_CERT=true)")
     NOCERT = lambda email=TA, **kw: {"X-Forwarded-Email": email, **kw}
-    check("exactly 'true' from nginx is accepted (with an approved account)", staff.identity_from_headers(NOCERT(**{"X-Device-Verified": "true"}), roles).role == "TA")
+    check("REQUIRE_DEVICE_CERT defaults to False (sidelined)", s.require_device_cert is False)
+    check("sidelined mode accepts an approved Google email without X-Device-Verified", staff.identity_from_headers(NOCERT(), roles).role == "TA")
+    check("strict mode accepts exactly 'true' from nginx (with an approved account)", staff.identity_from_headers(NOCERT(**{"X-Device-Verified": "true"}), roles, require_device_cert=True).role == "TA")
     for bad_val in ("false", "", "TRUE", "True", "1", "yes", "relaxed", "true, true", "true,false", " ", "null"):
-        check(f"X-Device-Verified {bad_val!r} is never accepted", staff.identity_from_headers(NOCERT(**{"X-Device-Verified": bad_val}), roles) is None)
-    check("no X-Device-Verified header at all is never accepted", staff.identity_from_headers(NOCERT(), roles) is None)
-    r_ = get("/", **{"X-Device-Verified": "false"})
-    check("the app returns 403 to a visit nginx marked 'false' (an approved Google account is not enough)", r_.status_code == 403 and b"Cases" not in r_.data)
-    check("...even with a forged certificate fingerprint", get("/", **{"X-Device-Verified": "false", "X-Client-Cert-Fingerprint": "AA:BB"}).status_code == 403)
-    check("...and with no device header at all", c.get("/", base_url=B, headers={"X-Forwarded-Email": TA}).status_code == 403)
-    check("the pages never mention a demo or relaxed mode", b"Demo mode" not in get("/").data and b"relax" not in get("/").data.lower())
-    check("the old option is gone from the settings", not hasattr(s, "demo_relax_mtls") and not hasattr(s, "demo_relax_mtls_until"))
-    stale = dataclasses.replace(s, removed_mtls_override="1")
-    check("a leftover DEMO_RELAX_MTLS makes the staff app REFUSE TO START", raises(staff.RoleConfigError, lambda: create_app(settings=dataclasses.replace(stale, staff_ta_emails=TA, staff_approver_emails=AP), crypto=crypto)))
-    try:
-        staff.roles_from_settings(dataclasses.replace(stale, staff_ta_emails=TA, staff_approver_emails=AP))
-        msg_ = ""
-    except staff.RoleConfigError as exc:
-        msg_ = str(exc)
-    check("...the refusal names DEMO_RELAX_MTLS and says to delete it from .env", "DEMO_RELAX_MTLS" in msg_ and ".env" in msg_)
+        check(f"strict mode: X-Device-Verified {bad_val!r} is never accepted", staff.identity_from_headers(NOCERT(**{"X-Device-Verified": bad_val}), roles, require_device_cert=True) is None)
+    check("strict mode: no X-Device-Verified header at all is never accepted", staff.identity_from_headers(NOCERT(), roles, require_device_cert=True) is None)
+    strict_dash = create_app(settings=dataclasses.replace(s, require_device_cert=True), crypto=crypto, roles=roles, mail_sender=fake_mail)
+    sc_ = strict_dash.test_client()
+    r_ = sc_.get("/", base_url=B, headers=hdr(**{"X-Device-Verified": "false"}))
+    check("strict mode returns 403 to a visit nginx marked 'false' (an approved Google account is not enough)", r_.status_code == 403 and b"Cases" not in r_.data)
+    check("...even with a forged certificate fingerprint", sc_.get("/", base_url=B, headers=hdr(**{"X-Device-Verified": "false", "X-Client-Cert-Fingerprint": "AA:BB"})).status_code == 403)
+    check("...and with no device header at all", sc_.get("/", base_url=B, headers={"X-Forwarded-Email": TA}).status_code == 403)
+    check("...and accepts when X-Device-Verified is 'true'", sc_.get("/", base_url=B, headers=hdr(**{"X-Device-Verified": "true"})).status_code == 200)
     from core.config import load_settings as _ls
-    saved = os.environ.get("DEMO_RELAX_MTLS")
+    saved = os.environ.get("REQUIRE_DEVICE_CERT")
     try:
-        for val, expect in (("1", "1"), ("true", "true"), ("on", "on"), ("0", ""), ("", ""), ("false", "")):
-            os.environ["DEMO_RELAX_MTLS"] = val
-            check(f"DEMO_RELAX_MTLS={val!r} in the environment is {'flagged for refusal' if expect else 'ignored (switched off)'}", _ls().removed_mtls_override == expect)
+        for val, expect in (("1", True), ("true", True), ("yes", True), ("on", True), ("0", False), ("", False), ("false", False)):
+            os.environ["REQUIRE_DEVICE_CERT"] = val
+            check(f"REQUIRE_DEVICE_CERT={val!r} in the environment parses as {expect}", _ls().require_device_cert is expect)
     finally:
         if saved is None:
-            os.environ.pop("DEMO_RELAX_MTLS", None)
+            os.environ.pop("REQUIRE_DEVICE_CERT", None)
         else:
-            os.environ["DEMO_RELAX_MTLS"] = saved
+            os.environ["REQUIRE_DEVICE_CERT"] = saved
 
     print("   -- several public addresses (live + local)")
     live_o, local_o = "https://livehost.tail1234.ts.net:8443", "https://localhost:8443"

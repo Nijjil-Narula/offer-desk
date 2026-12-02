@@ -67,12 +67,12 @@ printf '%s\n' "<first TA email>" "<the approver email>" > oauth2-proxy/allowed-e
 Every address here must also be in `STAFF_TA_EMAILS` or `STAFF_APPROVER_EMAILS` (step 4). One account holds ONE role, and the app refuses to start
 if it is in both. From the first start on, add and remove people with `scripts.staff_manager` (see **Day-to-day** below), never by hand.
 
-**7. Certificates (a new device CA, created on this server)**
+**7. Local nginx TLS certificate and Tailscale certificate**
 ```
-bash deploy/make-certs.sh          # asks for a passphrase for the CA key
+bash deploy/make-certs.sh          # creates nginx's local server.pem (and the device CA if you enable mTLS later)
 sudo bash deploy/renew-cert.sh     # fetches the real certificate for <host> from Tailscale
 ```
-The CA key never leaves this server. Staff devices get certificates signed by it (step 11).
+Device-certificate mTLS is currently **sidelined** (staff log in via Google OAuth + `allowed-emails.txt` + role lists). See **Re-enabling device certificates** below whenever you want to switch it back on.
 
 **8. Pick the version to run.** Open the repository's **Actions** tab, take the newest green run on `main`, and copy its full
 commit SHA (40 characters). You can also run `git fetch && git rev-parse origin/main` in `/opt/offer-desk`.
@@ -99,7 +99,7 @@ sudo tailscale funnel --bg --https=443 https+insecure://127.0.0.1:8444     # can
 sudo tailscale funnel --bg --tcp=8443 tcp://127.0.0.1:8443                 # staff door (mutual TLS, ends in nginx)
 tailscale funnel status
 ```
-Then give each staff member a device certificate with the certificate manager (see **Day-to-day: people and devices** below).
+Then ask each staff member to sign in with their allow-listed Google account (`scripts.staff_manager`). (Issuing `.p12` device certificates with `scripts.cert_manager` is only needed if you re-enable mTLS.)
 
 **12. Verify.** Follow `LIVE_DEMO_RUNBOOK.md` (`scripts/live_verify.py`) against `<host>`. Then log in as a TA from a device with a certificate.
 
@@ -123,7 +123,7 @@ bash deploy/auto-deploy.sh status
 ```
 
 **16. Reboot test.** `sudo reboot`. After about two minutes: `docker ps` shows everything running, Vault is unsealed, and
-`sudo tailscale funnel status` still lists both doors. The staff dashboard must open with a device certificate.
+`sudo tailscale funnel status` still lists both doors. The staff dashboard must open after Google login.
 
 ---
 
@@ -174,11 +174,16 @@ It asks for the email, then whether the person is a **TA** or the **approver**, 
 - Nobody can be both. There is always at least one TA and one approver, so it refuses a change that would break that.
 - It keeps `.env` and the Google login list in step, restarts the staff app, and records the change in the audit log.
 
-**Give a laptop its certificate**
+**Give a laptop its certificate (sidelined — only needed if you re-enable mTLS)**
 ```
 cd /opt/offer-desk && .venv/bin/python -m scripts.cert_manager
 ```
-It asks for the CA passphrase, then prints a link that works **once**. Open it in a browser on a device that is on your Tailscale network
+Device-certificate enforcement is currently sidelined so staff sign in with Google (`oauth2-proxy` + `allowed-emails.txt` + `STAFF_TA_EMAILS`/`STAFF_APPROVER_EMAILS`). The certificate manager tool and CA scripts are kept intact so you can turn mTLS back on at any time:
+1. Ensure `certs/ca/ca.crt` exists (`bash deploy/make-certs.sh` if not done already) and issue `.p12` certs via `scripts.cert_manager`.
+2. Uncomment `ssl_client_certificate`, `ssl_verify_client on;`, and `ssl_verify_depth 1;` in `nginx/snippets/staff-common.conf`, plus the `ca.crt` mount in `docker-compose.yml`.
+3. Set `REQUIRE_DEVICE_CERT=true` in `.env` (`.venv/bin/python -m scripts.set_env REQUIRE_DEVICE_CERT=true`) and restart `app` and `nginx`.
+
+When enabled, `scripts.cert_manager` asks for the CA passphrase, then prints a link that works **once**. Open it in a browser on a device that is on your Tailscale network
 (or run `ssh -L 8765:127.0.0.1:8765 <user>@<server>` from your computer, start the tool with `--host 127.0.0.1`, and use the printed link).
 On the page you type a name, and it shows the **expiry date** and the **password** (with a Copy button). Then:
 - **Download .p12**, or **Download and delete from server**
@@ -188,7 +193,7 @@ Send the file and the password by **different channels**. The tool closes itself
 The list on the main page shows every certificate and when it expires, so you can re-issue before the year is up.
 
 Good to know:
-- A person needs three things: a Google account in the login list, a role (both set by `staff_manager`), and a device certificate on their laptop.
+- Currently, a staff member needs two things: a Google account in the login list and a role (both set by `staff_manager`). If you re-enable mTLS (`REQUIRE_DEVICE_CERT=true`), they also need a device certificate on their laptop.
 - Certificates last 365 days. A new laptop for the same person is a new certificate with a new name. Phones and tablets are not tested.
 - The website padlock is a normal public certificate, so no CA has to be installed on the device.
 - **When someone leaves:** remove them with `staff_manager`. Access ends immediately. Their certificate cannot be revoked one at a time (a known limit),

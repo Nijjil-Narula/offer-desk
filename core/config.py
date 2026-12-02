@@ -47,7 +47,7 @@ class Settings:
     staff_ta_emails: str = ""          # comma-separated Google accounts allowed to draft (role TA)
     staff_approver_emails: str = ""    # comma-separated Google accounts allowed to approve (role APPROVER)
     staff_public_origin: str = "https://localhost:8443"   # the address staff type in the browser (used to check Origin on POSTs)
-    removed_mtls_override: str = ""        # a leftover DEMO_RELAX_MTLS value: that option no longer exists (the staff app refuses to start)
+    require_device_cert: bool = False  # set REQUIRE_DEVICE_CERT=true (and enable mTLS in nginx) to require staff device certs
 
 
 def load_settings(env_file: Path | None = None) -> Settings:
@@ -91,5 +91,5 @@ def load_settings(env_file: Path | None = None) -> Settings:
         staff_ta_emails=merged.get("STAFF_TA_EMAILS", ""),
         staff_approver_emails=merged.get("STAFF_APPROVER_EMAILS", ""),
         staff_public_origin=merged.get("STAFF_PUBLIC_ORIGIN", "https://localhost:8443").rstrip("/"),
-        removed_mtls_override=(merged.get("DEMO_RELAX_MTLS", "") if merged.get("DEMO_RELAX_MTLS", "").strip().lower() in ("1", "true", "yes", "on") else "").strip(),
+        require_device_cert=merged.get("REQUIRE_DEVICE_CERT", "").strip().lower() in ("1", "true", "yes", "on"),
     )
