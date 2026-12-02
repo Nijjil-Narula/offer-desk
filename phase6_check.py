@@ -258,7 +258,6 @@ def main() -> int:
         return c.post(path, data=d, base_url=B, headers=hdr(email, **kw))
     check("healthz needs no login", c.get("/healthz", base_url=B).status_code == 200)
     check("no identity headers: 403", c.get("/", base_url=B).status_code == 403)
-    check("with device cert sidelined: valid Google account without cert is allowed", get("/", **{"X-Device-Verified": "false"}).status_code == 200)
     check("unknown Google account: 403", get("/", email="stranger@example.org").status_code == 403)
     check("forged double email header: 403", get("/", **{"X-Forwarded-Email": f"{TA}, {AP}"}).status_code == 403)
     r = get("/")
@@ -267,6 +266,7 @@ def main() -> int:
     check("strict CSP, no-store, nosniff, no framing", "script-src 'self'" in h["Content-Security-Policy"] and h["Cache-Control"] == "no-store" and h["X-Content-Type-Options"] == "nosniff" and h["X-Frame-Options"] == "DENY")
     sc = " ".join(h.getlist("Set-Cookie"))
     check("CSRF cookie is __Host-, Secure, HttpOnly, SameSite=Strict", CSRF_COOKIE in sc and "Secure" in sc and "HttpOnly" in sc and "SameSite=Strict" in sc)
+    check("with device cert sidelined: valid Google account without cert is allowed", get("/", **{"X-Device-Verified": "false"}).status_code == 200)
     import re as _re
     check("no inline script and no external resource in the page (only our own desk.js)", not _re.search(rb"<script(?![^>]*\bsrc=)", r.data) and not _re.search(rb'(src|href|action)\s*=\s*"https?://', r.data) and b'src="/static/desk.js"' in r.data)
     check("Referrer-Policy is same-origin (no-referrer makes Chrome send Origin: null on form posts)", h["Referrer-Policy"] == "same-origin")
