@@ -3,8 +3,8 @@
 # after fetching the real certificate:   tailscale cert --cert-file certs\tailscale\live.crt --key-file certs\tailscale\live.key <device>.<tailnet>.ts.net
 # then:   docker compose restart nginx
 #
-# nginx itself ends the TLS here, with the real Let's Encrypt certificate, so the visitor's browser talks TLS straight to nginx
-# and can present its device certificate. Strict mutual TLS comes from the shared snippet: nothing is relaxed.
+# nginx itself ends the TLS here, with the real Let's Encrypt certificate. Shared security settings (forged-header
+# stripping, rate limits, and optional mTLS) come from the shared snippet.
 server {
     listen 8443 ssl;
     # any <device>.<tailnet>.ts.net name; the certificate itself is only valid for YOUR name, so a different name cannot be served

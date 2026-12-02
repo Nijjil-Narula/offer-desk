@@ -1,8 +1,9 @@
 """Staff dashboard (TA now; approver queue in Phase 7). Server-rendered, strict CSP, no third-party scripts.
 
-Trust model: identity comes ONLY from headers set by nginx (device certificate) and oauth2-proxy (Google login).
-The app is not reachable except through them (docker networks), and every request is checked again here:
-device verified + exactly one valid email + that email holds a role. Roles are enforced on the server for every route."""
+Trust model: identity comes ONLY from headers set by oauth2-proxy (Google login) and, when enabled,
+nginx (device certificate). The app is not reachable except through them (docker networks), and every request is checked
+again here: valid role-holding email (+ verified device certificate when REQUIRE_DEVICE_CERT=true). Roles are enforced
+on the server for every route."""
 from __future__ import annotations
 
 import hmac
@@ -119,9 +120,16 @@ def create_app(settings=None, crypto=None, roles=None, mail_sender=None) -> Flas
     def gate():
         if request.path == "/healthz":
             return None
-        who = staff.identity_from_headers(request.headers, roles_())
+        who = staff.identity_from_headers(
+            request.headers, roles_(), require_device_cert=cfg().require_device_cert
+        )
         if who is None:
-            return make_response(render_template("forbidden.html", message="You are not signed in as authorised staff on a trusted device."), 403)
+            msg = (
+                "You are not signed in as authorised staff on a trusted device."
+                if cfg().require_device_cert
+                else "You are not signed in as authorised staff."
+            )
+            return make_response(render_template("forbidden.html", message=msg), 403)
         g.who = who
         if request.method == "POST" and request.endpoint != "resume_upload" and (request.content_length or 0) > 400 * 1024:
             return make_response(render_template("forbidden.html", message="That request was too large."), 413)

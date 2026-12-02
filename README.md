@@ -75,7 +75,7 @@ flowchart TB
   1. *Template coverage (P1):* Live templates are SHA-256 locked and restricted to an allow-list of 8 placeholders.
   2. *Reason-coded deviations (P2):* Any staff edit to a machine draft requires a valid reason code and note before submission.
   3. *Fingerprint-locked approval (P3):* Submitting binds the exact edited PDF SHA-256; any subsequent edit voids the submission.
-- **Zero-trust access:** Staff require both a CA-signed mTLS device certificate and an allow-listed Google account with single-role separation (TA vs. Approver). Candidates require a 256-bit one-time link, a 6-digit OTP, and a browser-bound `__Host-` session cookie.
+- **Zero-trust access:** Staff require an allow-listed Google account with single-role separation (TA vs. Approver); CA-signed mTLS device-certificate enforcement is supported and currently sidelined via `REQUIRE_DEVICE_CERT=false` (re-enabled by setting `REQUIRE_DEVICE_CERT=true` and uncommenting mTLS in `nginx/snippets/staff-common.conf` + `docker-compose.yml`). Candidates require a 256-bit one-time link, a 6-digit OTP, and a browser-bound `__Host-` session cookie.
 - **Immutable audit log:** `audit_log` is hash-chained (`sha256(prev_hash + row)`) with PostgreSQL triggers blocking `UPDATE`, `DELETE`, and `TRUNCATE`, and rejects forbidden PII keys.
 
 ---
@@ -138,7 +138,7 @@ Controls **implemented in code today**:
    ```powershell
    .\venv\Scripts\python.exe -m db.migrate
    ```
-4. **Issue a staff mTLS device certificate** (import the resulting `.p12` into your browser/OS store):
+4. *(Optional — sidelined)* **Issue a staff mTLS device certificate** if you enable `REQUIRE_DEVICE_CERT=true` and mTLS in nginx:
    ```powershell
    .\venv\Scripts\python.exe -m scripts.issue_device_cert --name ta-laptop-1
    ```

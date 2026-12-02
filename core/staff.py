@@ -1,5 +1,6 @@
-"""Who is staff, and in which role. Identity comes ONLY from headers set by nginx (device certificate) and
-oauth2-proxy (Google login). The app is reachable only through them (see docker-compose networks).
+"""Who is staff, and in which role. Identity comes ONLY from headers set by oauth2-proxy (Google login)
+and, when REQUIRE_DEVICE_CERT=true, nginx (device certificate). The app is reachable only through them
+(see docker-compose networks).
 
 Separation of duties is a configuration invariant: one Google account can hold ONE role. An account listed as both TA and
 APPROVER makes the app refuse to start, so nobody can approve what they drafted."""
@@ -44,9 +45,6 @@ def _parse(value: str, label: str) -> frozenset:
 
 
 def roles_from_settings(settings) -> Roles:
-    if getattr(settings, "removed_mtls_override", ""):
-        raise RoleConfigError("DEMO_RELAX_MTLS has been REMOVED: the device certificate is always required. "
-                              "Delete DEMO_RELAX_MTLS and DEMO_RELAX_MTLS_UNTIL from .env, then restart.")
     ta = _parse(settings.staff_ta_emails, "STAFF_TA_EMAILS")
     ap = _parse(settings.staff_approver_emails, "STAFF_APPROVER_EMAILS")
     if not ta or not ap:
@@ -56,11 +54,11 @@ def roles_from_settings(settings) -> Roles:
     return Roles(ta, ap)
 
 
-def identity_from_headers(headers, roles: Roles) -> Optional[Identity]:
-    """None unless: nginx VERIFIED a device certificate signed by our CA (X-Device-Verified is exactly "true": nginx sets it
-    itself and overwrites anything a visitor sends) AND oauth2-proxy supplied exactly one valid email AND that email holds a
-    role. There is no switch that turns the device check off."""
-    if headers.get("X-Device-Verified") != "true":
+def identity_from_headers(headers, roles: Roles, *, require_device_cert: bool = False) -> Optional[Identity]:
+    """Return Identity when oauth2-proxy supplied one valid email that holds a role.
+    When require_device_cert is True, nginx must also have verified a device certificate signed by our CA
+    (X-Device-Verified is exactly "true": nginx sets it itself and overwrites anything a visitor sends)."""
+    if require_device_cert and headers.get("X-Device-Verified") != "true":
         return None
     email = (headers.get("X-Forwarded-Email") or "").strip().lower()
     if not _EMAIL.match(email):
