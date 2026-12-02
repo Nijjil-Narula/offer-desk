@@ -38,7 +38,15 @@ echo "docker $* [IMAGE_TAG=${IMAGE_TAG:-}]" >> "$RIG/calls.log"
 case "$1" in
   manifest) case ",${FAKE_IMAGES:-}," in *",$3,"*) exit 0;; esac; exit 1;;
   inspect)
-    if [ "${FAKE_ALL_UNHEALTHY:-}" = 1 ] || { [ -n "${FAKE_BAD_SHAS:-}" ] && case ",$FAKE_BAD_SHAS," in *",${IMAGE_TAG:-none},"*) true;; *) false;; esac; }; then echo starting; else echo healthy; fi;;
+    if [ "${FAKE_ALL_UNHEALTHY:-}" = 1 ] || { [ -n "${FAKE_BAD_SHAS:-}" ] && case ",$FAKE_BAD_SHAS," in *",${IMAGE_TAG:-none},"*) true;; *) false;; esac; }; then
+      echo starting
+    elif [ -n "${FAKE_DOWN_CONTAINER:-}" ] && [ "${4:-}" = "$FAKE_DOWN_CONTAINER" ]; then
+      echo exited
+    elif [ "${3:-}" = "{{.State.Status}}" ]; then
+      echo running
+    else
+      echo healthy
+    fi;;
   ps) [ "${FAKE_NGINX:-}" = 1 ] && echo offerdesk-nginx; exit 0;;
   exec)
     case "$*" in
@@ -388,6 +396,11 @@ def section_deploy_sh() -> None:
     check("an unhealthy deploy fails and names the previous version for rollback", x.rc == 1 and "not healthy" in x.out and A in x.out)
     check("but the stack's real state is still recorded (deployed-sha = what is running now)", r.deployed == B)
     r.done()
+    for down_c in ("offerdesk-nginx", "offerdesk-waf", "offerdesk-oauth2-proxy"):
+        r = Rig()
+        x = r.run(B, script="deploy.sh", FAKE_DOWN_CONTAINER=down_c)
+        check(f"if {down_c} is not running, deploy.sh fails loudly", x.rc == 1 and "not healthy" in x.out, x.out[-200:])
+        r.done()
     for label, setup, args, kw, needle in (
             ("a bad SHA", None, ["notasha"], {}, "usage"),
             ("a commit that does not exist on GitHub", None, [B], {"FAKE_NO_COMMIT": "1"}, "not found on GitHub"),
