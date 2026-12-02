@@ -122,9 +122,10 @@ services:
       STAFF_TA_EMAILS: ${STAFF_TA_EMAILS:?set STAFF_TA_EMAILS in .env}
       STAFF_APPROVER_EMAILS: ${STAFF_APPROVER_EMAILS:?set STAFF_APPROVER_EMAILS in .env}
       STAFF_PUBLIC_ORIGIN: ${STAFF_PUBLIC_ORIGIN:-https://localhost:8443}
-      # Device-certificate mTLS is sidelined by default (Google OAuth + allowed-emails + role lists still apply).
-      # Set REQUIRE_DEVICE_CERT=true (and uncomment mTLS in nginx/snippets/staff-common.conf + ca.crt below) to re-enable.
+      # Device-certificate mTLS is sidelined by default (set REQUIRE_DEVICE_CERT=true + enable mTLS in nginx to re-enable).
       REQUIRE_DEVICE_CERT: ${REQUIRE_DEVICE_CERT:-false}
+      # Staff Google login (oauth2-proxy) is sidelined by default (no email checked; set REQUIRE_STAFF_LOGIN=true + proxy_pass oauth2-proxy:4180 in nginx to re-enable).
+      REQUIRE_STAFF_LOGIN: ${REQUIRE_STAFF_LOGIN:-false}
       MAIL_MODE: ${MAIL_MODE:-console}
       SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
       SMTP_PORT: ${SMTP_PORT:-587}

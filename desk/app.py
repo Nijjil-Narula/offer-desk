@@ -1,9 +1,8 @@
 """Staff dashboard (TA now; approver queue in Phase 7). Server-rendered, strict CSP, no third-party scripts.
 
-Trust model: identity comes ONLY from headers set by oauth2-proxy (Google login) and, when enabled,
-nginx (device certificate). The app is not reachable except through them (docker networks), and every request is checked
-again here: valid role-holding email (+ verified device certificate when REQUIRE_DEVICE_CERT=true). Roles are enforced
-on the server for every route."""
+Trust model: identity comes ONLY from headers set by oauth2-proxy (when REQUIRE_STAFF_LOGIN=true) and
+nginx (device certificate, when REQUIRE_DEVICE_CERT=true). When both are sidelined for local/open demo use,
+nginx strips any forged identity headers and routes straight to the app. Roles are enforced on the server for every route."""
 from __future__ import annotations
 
 import hmac
@@ -121,7 +120,10 @@ def create_app(settings=None, crypto=None, roles=None, mail_sender=None) -> Flas
         if request.path == "/healthz":
             return None
         who = staff.identity_from_headers(
-            request.headers, roles_(), require_device_cert=cfg().require_device_cert
+            request.headers,
+            roles_(),
+            require_device_cert=cfg().require_device_cert,
+            require_staff_login=cfg().require_staff_login,
         )
         if who is None:
             msg = (
