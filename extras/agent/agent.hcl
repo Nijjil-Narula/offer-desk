@@ -15,7 +15,7 @@ auto_auth {
   sink "file" {
     config = {
       path = "/token/token"
-      mode = 0644          # readable by the app and portal containers (their users differ); the volume is mounted read-only in them
+      mode = 0640          # owner (the Agent) reads and writes; the group (gid 1000, which app and portal join) reads; nobody else can
     }
   }
 }

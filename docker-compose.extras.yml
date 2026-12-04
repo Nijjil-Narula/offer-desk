@@ -1,10 +1,12 @@
 # OPTIONAL add-ons, kept out of the main docker-compose.yml so the normal stack is unchanged. Nothing here starts unless you ask:
-#   docker compose -f docker-compose.yml -f docker-compose.extras.yml --profile logs up -d fluent-bit
+#   docker compose -f docker-compose.yml -f docker-compose.extras.yml --profile logs up -d fluent-bit fluent-bit-rotate
 #   docker compose -f docker-compose.yml -f docker-compose.extras.yml --profile ids  up -d crowdsec
 #   docker compose -f docker-compose.yml -f docker-compose.extras.yml --profile backup run --rm restic
-# See extras/README.md. Images are pinned by digest.
+# See extras/README.md. Images are pinned by digest. These services use their own network (obs): they touch neither the staff side nor
+# the candidate side.
 services:
-  # Collects every container's log lines into ONE file (the "logs" volume) so they can be kept and searched in one place.
+  # Collects every container's log lines into ONE file (the "fluentlogs" volume). Before a line is written, mask.lua masks the one-time
+  # candidate link token (/portal/t/<token>), e-mail addresses and 10-digit phone numbers. extras/fluent-bit/test_mask.py proves it.
   fluent-bit:
     profiles: ["logs"]
     image: fluent/fluent-bit@sha256:945b0bdb80ff2886cebedbfa5130d0856877320368b7d9bd0431512907b75177   # 4.0
@@ -13,6 +15,8 @@ services:
     command: ["/fluent-bit/bin/fluent-bit", "-c", "/fluent-bit/etc/fluent-bit.conf"]
     volumes:
       - ./extras/fluent-bit/fluent-bit.conf:/fluent-bit/etc/fluent-bit.conf:ro
+      - ./extras/fluent-bit/filters.conf:/fluent-bit/etc/filters.conf:ro
+      - ./extras/fluent-bit/mask.lua:/fluent-bit/etc/mask.lua:ro
       - ./extras/fluent-bit/parsers.conf:/fluent-bit/etc/parsers.conf:ro
       - /var/lib/docker/containers:/var/lib/docker/containers:ro      # where Docker keeps each container's log file
       - fluentlogs:/logs
@@ -20,40 +24,99 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 128m
+    network_mode: none                  # it only reads files and writes a file: it needs no network at all
+
+  # Keeps that log file small. Rotation: when offerdesk.log passes LOG_MAX_MB it is renamed with a time stamp. Retention: only the
+  # newest LOG_KEEP old files are kept, and anything older than LOG_MAX_DAYS is deleted. Checked every LOG_CHECK_SECONDS.
+  fluent-bit-rotate:
+    profiles: ["logs"]
+    image: alpine@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc   # 3.20
+    container_name: offerdesk-fluent-bit-rotate
+    restart: unless-stopped
+    environment:
+      LOG_MAX_MB: ${LOG_MAX_MB:-20}
+      LOG_KEEP: ${LOG_KEEP:-5}
+      LOG_MAX_DAYS: ${LOG_MAX_DAYS:-14}
+      LOG_CHECK_SECONDS: ${LOG_CHECK_SECONDS:-60}
+    volumes:
+      - fluentlogs:/logs
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          f=/logs/offerdesk.log
+          if [ -f "$$f" ] && [ "$$(stat -c %s "$$f")" -gt "$$((LOG_MAX_MB * 1048576))" ]; then
+            mv "$$f" "$$f.$$(date +%Y%m%d%H%M%S)"
+            echo "rotated $$f"
+          fi
+          ls -1t /logs/offerdesk.log.* 2>/dev/null | tail -n +"$$((LOG_KEEP + 1))" | xargs -r rm -f
+          find /logs -name 'offerdesk.log.*' -mtime +"$$LOG_MAX_DAYS" -delete
+          sleep "$$LOG_CHECK_SECONDS"
+        done
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 32m
+    network_mode: none
+
+  # The ONLY thing that touches the Docker socket (read-only mount), and it lets through GET requests about containers and events
+  # only: no starting, stopping, creating or executing, no images, no volumes, nothing else (POST=0 and every other section is off).
+  # CrowdSec talks to this proxy instead of holding the raw socket.
+  docker-socket-proxy:
+    profiles: ["ids"]
+    image: tecnativa/docker-socket-proxy@sha256:be1ac64f33bd82043beb504822a17ba6b71668ea1ad7cf51a9a01d27bb7ab047
+    container_name: offerdesk-docker-socket-proxy
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1          # list/inspect containers and READ their logs (GET only)
+      EVENTS: 1              # container start/stop events
+      INFO: 1                # GET /info (CrowdSec asks for it at start-up). Read-only: it describes the host, it changes nothing
+      POST: 0                # no write calls at all
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
     networks: [obs]
 
   # Watches nginx and the WAF for attacks (brute force, scanners, probing) and RAISES ALERTS. It does not block anything (no bouncer).
-  # It reads logs through the Docker socket (read-only). That socket is powerful: this is why it is opt-in. See extras/README.md.
   crowdsec:
     profiles: ["ids"]
     image: crowdsecurity/crowdsec@sha256:26841bec239f53c74f5ac35ca89166b0566c511a449c4852d3187c8a62faf4ed   # v1.7.0
     container_name: offerdesk-crowdsec
     restart: unless-stopped
+    depends_on:
+      - docker-socket-proxy
     environment:
       COLLECTIONS: "crowdsecurity/nginx crowdsecurity/base-http-scenarios"
       DISABLE_ONLINE_API: "true"          # no signal sharing with the CrowdSec cloud
       GID: "1000"
     volumes:
       - ./extras/crowdsec/acquis.yaml:/etc/crowdsec/acquis.yaml:ro
-      - /var/run/docker.sock:/var/run/docker.sock:ro
       - crowdsecdata:/var/lib/crowdsec/data
       - crowdsecconfig:/etc/crowdsec
+    cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 384m
     networks: [obs]
 
   # Encrypted, de-duplicated backups (restic) of the folder that deploy/backup.sh fills (./backups): the database dump and the
-  # OpenBao snapshot. Needs RESTIC_PASSWORD in .env. Keep that password in your password manager: without it the backups cannot be opened.
+  # OpenBao snapshot. Needs RESTIC_PASSWORD in .env and in your password manager: without it the backups cannot be opened.
+  # WHERE the repository lives is configurable (.env):
+  #   default                       a Docker volume "resticrepo" (same disk as the server: fine for a test, not a real backup)
+  #   RESTIC_REPO_DIR=./restic-repo a normal folder on the host (point it at another disk or a synced folder)
+  #   RESTIC_REPOSITORY=sftp:user@host:/path/offerdesk   a remote SFTP server. Put the key and a known_hosts file in the folder named by
+  #                                 RESTIC_SSH_DIR (mounted read-only as /root/.ssh), e.g. RESTIC_SSH_DIR=./secrets/restic-ssh
   restic:
     profiles: ["backup"]
     image: restic/restic@sha256:39d9072fb5651c80d75c7a811612eb60b4c06b32ffe87c2e9f3c7222e1797e76   # 0.18.1
     container_name: offerdesk-restic
     environment:
       RESTIC_PASSWORD: ${RESTIC_PASSWORD:?set RESTIC_PASSWORD in .env (and in your password manager)}
-      RESTIC_REPOSITORY: /repo
+      RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:-/repo}
     volumes:
       - ./backups:/data:ro
-      - resticrepo:/repo
+      - ${RESTIC_REPO_DIR:-resticrepo}:/repo
+      - ${RESTIC_SSH_DIR:-resticssh}:/root/.ssh:ro
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
@@ -77,3 +140,4 @@ volumes:
   crowdsecdata:
   crowdsecconfig:
   resticrepo:
+  resticssh:

@@ -51,3 +51,6 @@ build/
 
 # local backups made by deploy/backup.sh (BACKUP_DIR=./backups) and read by the restic extra
 backups/
+
+# restic test repositories on the host
+restic-repo*/

@@ -23,6 +23,7 @@ services:
     networks: [staff_data]
 
   app:
+    group_add: ["1000"]            # the group of the token file (mode 0640): only the Agent and its readers can open it
     environment:
       VAULT_TOKEN_FILE: /token/token
       VAULT_APP_TOKEN: ""          # no static token any more
@@ -33,6 +34,7 @@ services:
         condition: service_started
 
   portal:
+    group_add: ["1000"]
     environment:
       VAULT_TOKEN_FILE: /token/token
       VAULT_APP_TOKEN: ""
