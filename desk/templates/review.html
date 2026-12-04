@@ -12,16 +12,15 @@
 {% for f in v.validation %}{% if f.level == 'warning' %}<p class="mb-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">{{ FINDING_TEXT.get(f.code, f.code) }}</p>{% endif %}{% endfor %}
 
 {% if v.deviations %}
-<h2 class="mb-2 mt-4 text-base font-semibold">Changes from the machine draft: each needs a reason code and a note</h2>
+<h2 class="mb-1 mt-4 text-base font-semibold">Changes from the machine draft: each needs a reason code and a note</h2>
+<p class="mb-2 text-sm text-slate-600">Choose a reason for each change below, then use the one button at the bottom: it saves your reasons and submits for approval. A change that already has a reason is folded away (click it to open).</p>
 <form method="post" action="{{ url_for('save_reasons', case_id=c.case_id) }}" class="mb-6 space-y-3">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   {% for d in v.deviations %}
-  <div class="rounded-lg border bg-white p-4 {{ 'border-emerald-200' if d.coded else 'border-amber-300' }}">
-    <div class="mb-2 flex flex-wrap items-center gap-2 text-sm">
-      <span class="font-medium">Change {{ d.ordinal }}</span><span class="rounded-full bg-slate-100 px-2 py-0.5 text-xs">{{ d.change_type.title() }}</span>
-      <span class="text-slate-600">{{ d.clause_key }}</span>
-      {% if d.coded %}<span class="ml-auto rounded-full bg-emerald-100 px-2 py-0.5 text-xs text-emerald-800">Reason: {{ d.reason_code.replace('_', ' ').title() }}</span>{% else %}<span class="ml-auto rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800">Needs a reason</span>{% endif %}
-    </div>
+  <details class="rounded-lg border bg-white {{ 'border-emerald-200' if d.coded else 'border-amber-300' }}" {{ 'open' if (not d.coded or errors) }}>
+    <summary class="cursor-pointer list-none p-4 text-sm"><span class="font-medium">Change {{ d.ordinal }}</span> <span class="rounded-full bg-slate-100 px-2 py-0.5 text-xs">{{ d.change_type.title() }}</span> <span class="text-slate-600">{{ d.clause_key }}</span>
+      {% if d.coded %}<span class="float-right rounded-full bg-emerald-100 px-2 py-0.5 text-xs text-emerald-800">Reason: {{ d.reason_code.replace('_', ' ').title() }}</span>{% else %}<span class="float-right rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800">Needs a reason</span>{% endif %}</summary>
+    <div class="px-4 pb-4">
     <div class="grid gap-3 text-sm md:grid-cols-2">
       <div><p class="mb-1 text-xs uppercase tracking-wide text-slate-500">Before</p><pre class="whitespace-pre-wrap rounded bg-rose-50 p-2 font-sans">{{ d.before or '(nothing)' }}</pre></div>
       <div><p class="mb-1 text-xs uppercase tracking-wide text-slate-500">After</p><pre class="whitespace-pre-wrap rounded bg-emerald-50 p-2 font-sans">{{ d.after or '(removed)' }}</pre></div>
@@ -33,13 +32,17 @@
       <div class="sm:col-span-2"><label for="note_{{ d.ordinal }}" class="block text-xs font-medium text-slate-600">Note (10–500 characters)</label>
         <textarea id="note_{{ d.ordinal }}" name="note_{{ d.ordinal }}" rows="2" maxlength="500" class="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm">{{ d.note or '' }}</textarea></div>
     </div>
-  </div>
+    </div>
+  </details>
   {% endfor %}
-  <button class="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium hover:bg-slate-100">Save reasons</button>
+  {% if c.status == 'DRAFT_READY' %}
+  <button name="then" value="submit" class="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700">Save reasons and submit version {{ v.version }} for approval</button>
+  {% endif %}
+  <button class="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium hover:bg-slate-100">Save reasons only</button>
 </form>
 {% endif %}
 
-{% if c.status == 'DRAFT_READY' %}
+{% if c.status == 'DRAFT_READY' and not v.deviations %}
 <form method="post" action="{{ url_for('submit', case_id=c.case_id) }}" class="mb-8">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <button class="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700">Submit version {{ v.version }} for approval</button>

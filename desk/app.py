@@ -460,12 +460,17 @@ def create_app(settings=None, crypto=None, roles=None, mail_sender=None) -> Flas
         if problems:
             view = review.review_view(db(), crypto_(), case["case_id"], actor=g.who.email, ip=ip())
             return make_response(render_template("review.html", c=case, v=view, text=view["markdown"], errors=problems), 422)
+        if request.form.get("then") == "submit":          # one click: the reasons are saved above, now submit (same rules as the Submit button)
+            return _submit(case)
         return redirect(url_for("review_page", case_id=case_id, msg="reasons"), 303)
 
     @app.post("/cases/<case_id>/submit")
     @needs_ta
     def submit(case_id):
-        case = load_case(case_id, pii=True)
+        return _submit(load_case(case_id, pii=True))
+
+    def _submit(case):
+        case_id = case["case_id"]
         try:
             review.submit_for_approval(db(), crypto_(), case["case_id"], actor=g.who.email, ip=ip())
         except review.UncodedDeviations as exc:
