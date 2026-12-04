@@ -49,14 +49,16 @@ services:
       - SETGID
     security_opt:
       - no-new-privileges:true
-    # Persistent storage (integrated/Raft, on the named volume "baodata"). It starts SEALED; vault-unseal (below) unseals it.
+    # Persistent storage (integrated/Raft, on the named volume "baodata"). It unseals ITSELF at start-up with the static seal key
+    # (vault/config/vault.hcl): no unseal key in .env, no vault-unseal container. The key file is made by `python -m scripts.gen_seal_key`.
     command: ["bao", "server", "-config=/openbao/config/openbao.hcl"]
     environment:
       BAO_ADDR: http://127.0.0.1:8200
     ports:
       - "127.0.0.1:8200:8200"   # localhost only
     volumes:
-      - ./vault/config/vault.hcl:/openbao/config/openbao.hcl:ro
+      - ${VAULT_CONFIG_FILE:-./vault/config/vault.hcl}:/openbao/config/openbao.hcl:ro     # vault-shamir.hcl = the old key-in-.env mode (profile legacy-unseal)
+      - ${SEAL_KEY_DIR:-./secrets/seal}:/run/openbao-seal:ro                              # the auto-unseal key (file unseal.key), read-only. Azure: a tmpfs folder (extras/vtpm)
       - baodata:/openbao/file
     healthcheck:                # healthy only when initialised AND unsealed (bao status exits 0 only then)
       test: ["CMD-SHELL", "bao status >/dev/null 2>&1 || exit 1"]
@@ -67,9 +69,11 @@ services:
       - staff_data
       - cand_data
 
-  # Keeps OpenBao unsealed after every restart (demo only: the unseal key is in .env; production uses Cloud KMS auto-unseal).
+  # LEGACY, OFF by default (profile "legacy-unseal"): the old way, one unseal key in .env applied after every restart. Only for a Vault
+  # that still uses the default Shamir seal: VAULT_CONFIG_FILE=./vault/config/vault-shamir.hcl docker compose --profile legacy-unseal up -d
   # Uses plain wget (see vault/unseal.sh), not the 180 MB bao program, so it needs only a few MiB of RAM.
   vault-unseal:
+    profiles: ["legacy-unseal"]
     image: openbao/openbao@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
     container_name: offerdesk-vault-unseal
     restart: unless-stopped

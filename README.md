@@ -188,7 +188,7 @@ For exposing the demo over Tailscale Funnel (`https://<device>.<tailnet>.ts.net`
 
 ## Honest limitations
 
-- **Vault keys in `.env`:** In this demo, `VAULT_DEV_ROOT_TOKEN` and `VAULT_UNSEAL_KEY` sit in `.env` so `vault-unseal` can unseal automatically on restart; production must use Cloud KMS auto-unseal.
+- **Vault auto-unseal (static seal):** OpenBao unseals itself from a key FILE (`secrets/seal/unseal.key`, made by `python -m scripts.gen_seal_key`; on Azure later a vTPM-sealed tmpfs file, see `extras/vtpm/README.md`). No unseal key is in `.env` and there is no `vault-unseal` container (it remains only behind the compose profile `legacy-unseal` for the old mode). `.env` still holds `VAULT_DEV_ROOT_TOKEN`. Whoever can read the key file can open the Vault data; keep one copy in your password manager. Test: `python -m scripts.seal_check`.
 - **Templates pending legal review:** The six v4 offer-letter templates and compensation rules are awaiting formal legal sign-off.
 - **Google Workspace data region:** Confirming non-India data residency / transfer compliance for Google OAuth / Workspace is a pending legal check.
 - **Synthetic data only:** All seeded organisations, staff accounts, and test cases in this repository are synthetic.

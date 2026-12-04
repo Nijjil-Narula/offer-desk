@@ -55,6 +55,12 @@ class VaultTransitProvider(EncryptionProvider):
     @classmethod
     def from_settings(cls, s: Settings) -> "VaultTransitProvider":
         client = hvac.Client(url=s.vault_addr, token=s.vault_token, timeout=10)
+        try:
+            sealed = client.sys.is_sealed()
+        except Exception as exc:                     # not reachable at all
+            raise RuntimeError("Vault cannot be reached - encryption is unavailable, so nothing is read or written") from exc
+        if sealed:
+            raise RuntimeError("Vault is SEALED - it could not unseal itself (is the auto-unseal key file in place?). Nothing is read or written until it is unsealed")
         if not client.is_authenticated():
             raise RuntimeError("Vault rejected VAULT_APP_TOKEN - was vault-init re-run after the last restart?")
         return cls(client)

@@ -396,8 +396,16 @@ def config_checks(host: str | None, env_path: Path, expected_redirect: str | Non
     extra = sorted(allowed - (ta | ap))
     if extra:
         record("INFO", f"in allowed-emails.txt but in neither staff list (they can sign in to Google but the app will refuse them): {extra}")
-    check("Vault is persistent with auto-unseal: VAULT_UNSEAL_KEY and the root token are set (run scripts.vault_bootstrap once)",
-          not placeholder(env.get("VAULT_UNSEAL_KEY", "")) and not placeholder(env.get("VAULT_DEV_ROOT_TOKEN", "")))
+    seal_cfg = (ROOT / "vault" / "config" / "vault.hcl").read_text(encoding="utf-8") if (ROOT / "vault" / "config" / "vault.hcl").is_file() else ""
+    static_seal = re.search(r'^\s*seal\s+"static"\s*\{', seal_cfg, re.M) is not None
+    if static_seal:
+        check("Vault auto-unseals with the static seal: the root token is set (run scripts.vault_bootstrap once) and NO unseal key sits in .env",
+              not placeholder(env.get("VAULT_DEV_ROOT_TOKEN", "")) and placeholder(env.get("VAULT_UNSEAL_KEY", "")))
+        check("the auto-unseal key file exists (secrets/seal/unseal.key; Azure: the vTPM tmpfs file) or SEAL_KEY_DIR points elsewhere",
+              (ROOT / "secrets" / "seal" / "unseal.key").is_file() or bool(env.get("SEAL_KEY_DIR")), "create it once: python -m scripts.gen_seal_key")
+    else:
+        check("Vault is persistent with auto-unseal: VAULT_UNSEAL_KEY and the root token are set (run scripts.vault_bootstrap once)",
+              not placeholder(env.get("VAULT_UNSEAL_KEY", "")) and not placeholder(env.get("VAULT_DEV_ROOT_TOKEN", "")))
     compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8") if (ROOT / "docker-compose.yml").is_file() else ""
     check("docker-compose runs Vault from a config file with storage (not dev mode)", "vault.hcl" in compose and "-dev" not in re.sub(r"#.*", "", compose))
     nginx_dir = ROOT / "nginx"

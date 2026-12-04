@@ -1,0 +1,24 @@
+# Unseals the OpenBao auto-unseal key from the VM's vTPM into a tmpfs file, BEFORE Docker starts.
+# Install:  sudo cp openbao-seal.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable openbao-seal.service
+# (needs /usr/local/sbin/offerdesk-seal, which seal_to_vtpm.sh installs). See extras/vtpm/README.md.
+#
+# FAILS LOUDLY: if /dev/tpmrm0 is missing or the vTPM will not unseal the key, this unit FAILS, and because Docker "Requires" it (see
+# [Install]) Docker does not start either: OpenBao is never started sealed behind your back. Look at:  systemctl status openbao-seal  and  journalctl -u openbao-seal
+[Unit]
+Description=Unseal the OpenBao auto-unseal key from the vTPM into /run/openbao-seal (tmpfs)
+Documentation=file:///opt/offerdesk/extras/vtpm/README.md
+DefaultDependencies=no
+After=local-fs.target systemd-udev-settle.service
+Before=docker.service containerd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Fail (do not skip!) when there is no vTPM device. A "Condition" would skip silently, which is exactly what must not happen.
+ExecStartPre=/usr/bin/test -c /dev/tpmrm0
+ExecStart=/usr/local/sbin/offerdesk-seal unseal
+# Take the plaintext key away again when the unit is stopped (shutdown, or by hand).
+ExecStop=/bin/sh -c 'rm -f /run/openbao-seal/unseal.key; umount /run/openbao-seal 2>/dev/null || true'
+
+[Install]
+RequiredBy=docker.service

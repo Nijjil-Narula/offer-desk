@@ -246,3 +246,12 @@ You hit two awkward things, both fixed (laptop only, tested):
 - Small fixes: postgres, nginx and oauth2-proxy pinned by digest; gitleaks download checked against its published sha256; Tailscale installed from its apt repository; optional Cosign check (`COSIGN_VERIFY=1`, default OFF) in `deploy/deploy.sh`; WAF comment moved to the waf service.
 - Revocation (option A, chosen by the owner): `python -m scripts.cert_revoke --name <device>` records the serial in an openssl CA database, re-signs `certs/ca/ca.crl` and reloads nginx (`ssl_crl`). `revoke_check.py`: 15 checks. The list lasts 180 days (an expired list locks every device out); live_verify warns under 30 days.
 - **ONE STEP LEFT FOR THE OWNER:** `python -m scripts.cert_revoke --rebuild` (asks for the CA passphrase) creates the first `certs/ca/ca.crl`. Until then nginx will not START on a restart of this branch (the running one is untouched). Allow-list: owner chose to keep all four accounts, nothing changed.
+
+## Auto-unseal with OpenBao's static seal (no unseal key in .env)
+- `vault/config/vault.hcl` now has `seal "static"` reading `file:///run/openbao-seal/unseal.key` (64 hex characters = 32 random bytes, made by `python -m scripts.gen_seal_key`, never by hand). The old config is kept as `vault/config/vault-shamir.hcl`.
+- `docker-compose.yml`: the vault service mounts `${SEAL_KEY_DIR:-./secrets/seal}` read-only; `vault-unseal` is behind the profile `legacy-unseal` (old mode: `VAULT_CONFIG_FILE=./vault/config/vault-shamir.hcl` plus that profile).
+- `scripts/vault_bootstrap.py`: with a static seal init returns a RECOVERY key (it cannot unseal): it goes only into the one-time 0600 backup under `secrets/`; only the root token goes to `.env`. `--force-new` kept. Old Shamir mode still works.
+- `core/crypto.py`: the app fails closed with a clear message when OpenBao is sealed or unreachable.
+- Migration Shamir to static was tried on a COPY of the laptop volume: it works (`sys/unseal` with `migrate: true`, then self-unseals on every restart, existing keys still encrypt/decrypt). The real laptop volume has NOT been migrated: that is your decision.
+- Azure (written, not run on Azure): `extras/vtpm/seal_to_vtpm.sh`, `extras/vtpm/openbao-seal.service`, `extras/vtpm/README.md`. Tested only against a software TPM in a container.
+- `scripts/seal_check.py`: 27 checks in a separate throw-away compose project.

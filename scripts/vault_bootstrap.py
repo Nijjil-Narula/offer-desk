@@ -4,19 +4,20 @@
 
 What it does (each step is skipped when it is already done, so running it twice is harmless):
   1. waits for Vault to answer;
-  2. on a brand-new Vault: initialises it with ONE unseal key and writes the key and the root token into .env
-     (a copy of .env is kept first, and a one-time backup file is written under secrets/);
-  3. unseals Vault if it is sealed;
+  2. on a brand-new Vault: initialises it. With the normal STATIC SEAL (auto-unseal, see vault/config/vault.hcl) init returns ONE
+     RECOVERY key and a root token: the root token goes into .env (a copy of .env is kept first), the recovery key goes ONLY into a
+     one-time backup file under secrets/ (mode 0600), never into .env. (Old Shamir-seal Vault: the unseal key goes to .env as before.)
+  3. unseals Vault if it is sealed: with a static seal this never happens by hand (it unseals itself from secrets/seal/unseal.key;
+     if it stays sealed the key file is missing or wrong: run `python -m scripts.gen_seal_key` for a NEW Vault only);
   4. turns on the transit (encryption) engine, writes the application policy (vault/app-policy.hcl) and creates the
      application's limited token (VAULT_APP_TOKEN: the app never sees the root token);
   5. PROVES it works: encrypts and decrypts a test value with the application token, then deletes the test key.
 
-After it, a restart of Docker or of the laptop never wipes your cases: Vault keeps its data on a Docker volume, and the
-vault-unseal helper unseals it by itself within seconds.
+After it, a restart of Docker or of the laptop never wipes your cases: Vault keeps its data on a Docker volume and unseals itself.
 
-DEMO TRADE-OFF: the unseal key is kept in .env next to the other secrets. Anyone who can read the project folder can unseal
-Vault. Production uses Google Cloud KMS auto-unseal and no key sits in a file. Keep the key and the root token in your
-password manager too; if the Docker volume "baodata" is deleted (docker compose down -v), the cases cannot be recovered."""
+The auto-unseal key is a FILE (secrets/seal/unseal.key), not a line in .env: whoever can read that file can open the Vault data, so
+keep one copy in your password manager. Keep the root token and the recovery key there too; if the Docker volume "baodata" is deleted
+(docker compose down -v), the cases cannot be recovered. A recovery key can NOT unseal Vault; it only authorises admin operations."""
 from __future__ import annotations
 
 import argparse
@@ -44,8 +45,9 @@ class BootstrapError(Exception):
 class Cli:
     """Runs the `vault` command: inside the compose container (default) or directly on this machine (testing)."""
 
-    def __init__(self, mode: str):
+    def __init__(self, mode: str, compose_args: list[str] | None = None):
         self.mode = mode
+        self.compose_args = compose_args or []              # e.g. ["-p", "sealcheck", "-f", "x.yml"]: lets a test drive a separate compose project
 
     def run(self, args: list[str], token: str | None = None, stdin: str | None = None, timeout: int = 60) -> subprocess.CompletedProcess:
         env = dict(os.environ)
@@ -54,7 +56,7 @@ class Cli:
         else:
             env.pop("BAO_TOKEN", None)
         if self.mode == "compose":
-            cmd = ["docker", "compose", "exec", "-T"] + (["-e", "BAO_TOKEN"] if token else []) + ["vault", "bao"] + args
+            cmd = ["docker", "compose", *self.compose_args, "exec", "-T"] + (["-e", "BAO_TOKEN"] if token else []) + ["vault", "bao"] + args
         else:
             cmd = ["bao"] + args
         try:
@@ -119,37 +121,53 @@ def wait_for_vault(cli: Cli, seconds: int = 90) -> dict:
         if st is not None:
             return st
         time.sleep(2)
-    raise BootstrapError("Vault is not answering. Start it first:  docker compose up -d vault vault-unseal")
+    raise BootstrapError("Vault is not answering. Start it first:  docker compose up -d vault   (it needs secrets/seal/unseal.key: python -m scripts.gen_seal_key)")
 
 
-def initialise(cli: Cli, env_path: Path, force_new: bool, say) -> tuple[str, str]:
+def is_static(st: dict | None) -> bool:
+    """True when this OpenBao uses the static (auto-unseal) seal: init then gives RECOVERY keys, and nothing is ever unsealed by hand."""
+    return bool(st) and st.get("type") == "static"
+
+
+def initialise(cli: Cli, env_path: Path, force_new: bool, say, static: bool = False) -> tuple[str, str]:
     env = read_env(env_path)
-    if not blank(env.get("VAULT_UNSEAL_KEY")) and not force_new:
-        raise BootstrapError("this Vault has never been initialised, but .env already holds an unseal key from an earlier Vault. "
+    old_key, old_root = not blank(env.get("VAULT_UNSEAL_KEY")), not blank(env.get("VAULT_DEV_ROOT_TOKEN"))
+    if (old_root if static else old_key) and not force_new:
+        raise BootstrapError("this Vault has never been initialised, but .env already holds " + ("a root token" if static else "an unseal key") +
+                             " from an earlier Vault. "
                              "Its data is gone (was the volume deleted?) and the old encrypted cases cannot be recovered. "
                              "If you are sure, run again with --force-new")
-    r = cli.run(["operator", "init", "-key-shares=1", "-key-threshold=1", "-format=json"])
+    shares = ["-recovery-shares=1", "-recovery-threshold=1"] if static else ["-key-shares=1", "-key-threshold=1"]
+    r = cli.run(["operator", "init", *shares, "-format=json"])
     if r.returncode != 0:
         raise BootstrapError("bao operator init failed: " + (r.stderr.strip().splitlines() or ["(no message)"])[-1][:160])
     data = json.loads(r.stdout)
-    key = (data.get("unseal_keys_b64") or [""])[0]
+    key = (data.get("recovery_keys_b64" if static else "unseal_keys_b64") or [""])[0]
     root = data.get("root_token", "")
     if not key or not root:
         raise BootstrapError("bao operator init returned no key or token")
     backup_dir = ROOT / "secrets"
     backup_dir.mkdir(exist_ok=True)
     backup = backup_dir / f"vault-init-backup-{datetime.now():%Y%m%d-%H%M%S}.json"
-    backup.write_text(json.dumps({"unseal_key": key, "root_token": root, "note": "ONE-TIME BACKUP. Put both in your password manager, then delete this file."}, indent=2), encoding="utf-8")
+    fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)          # private from the first byte
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(json.dumps({("recovery_key" if static else "unseal_key"): key, "root_token": root,
+                            "note": "ONE-TIME BACKUP. Put both in your password manager, then delete this file."}, indent=2))
     try:
         os.chmod(backup, 0o600)
     except OSError:
         pass
     if env_path.is_file():
         shutil.copyfile(env_path, env_path.with_name(env_path.name + f".before-vault-{datetime.now():%Y%m%d-%H%M%S}"))
-    set_env(env_path, {"VAULT_UNSEAL_KEY": key, "VAULT_DEV_ROOT_TOKEN": root})
-    say(f"initialised a new Vault. The unseal key and root token were written to {env_path.name}; a ONE-TIME backup is in {backup.relative_to(ROOT)}")
+    if static:
+        set_env(env_path, {"VAULT_DEV_ROOT_TOKEN": root})                       # NO unseal key and NO recovery key in .env
+        say(f"initialised a new Vault (auto-unseal). The root token was written to {env_path.name}; the RECOVERY key is only in the "
+            f"one-time backup {backup.relative_to(ROOT)}")
+    else:
+        set_env(env_path, {"VAULT_UNSEAL_KEY": key, "VAULT_DEV_ROOT_TOKEN": root})
+        say(f"initialised a new Vault. The unseal key and root token were written to {env_path.name}; a ONE-TIME backup is in {backup.relative_to(ROOT)}")
     say("  -> put both in your password manager NOW, then delete that backup file")
-    return key, root
+    return ("" if static else key), root
 
 
 def unseal(cli: Cli, key: str) -> None:
@@ -245,10 +263,13 @@ def bootstrap(cli: Cli, env_path: Path, force_new: bool = False, say=print, poli
     env = read_env(env_path)
     key, root = env.get("VAULT_UNSEAL_KEY", ""), env.get("VAULT_DEV_ROOT_TOKEN", "")
     if not st.get("initialized"):
-        key, root = initialise(cli, env_path, force_new, say)
+        key, root = initialise(cli, env_path, force_new, say, static=is_static(st))
         st = cli.status() or st
     else:
         say("Vault is already initialised")
+    if st.get("sealed") and is_static(st):
+        raise BootstrapError("Vault uses auto-unseal but is still sealed: its key file is missing or is not the key of this Vault's data. "
+                             "Check secrets/seal/unseal.key (restore it from your password manager). A NEW key cannot open old data.")
     if st.get("sealed"):
         if blank(key):
             raise BootstrapError("Vault is sealed and VAULT_UNSEAL_KEY is not in .env. Put the key from your password manager there")
