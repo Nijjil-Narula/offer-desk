@@ -152,8 +152,9 @@ services:
       STAFF_TA_EMAILS: ${STAFF_TA_EMAILS:?set STAFF_TA_EMAILS in .env}
       STAFF_APPROVER_EMAILS: ${STAFF_APPROVER_EMAILS:?set STAFF_APPROVER_EMAILS in .env}
       STAFF_PUBLIC_ORIGIN: ${STAFF_PUBLIC_ORIGIN:-https://localhost:8443}
-      # Device-certificate mTLS is sidelined by default (set REQUIRE_DEVICE_CERT=true + enable mTLS in nginx to re-enable).
-      REQUIRE_DEVICE_CERT: ${REQUIRE_DEVICE_CERT:-false}
+      # Device-certificate mTLS is ON: the app also refuses a request that nginx did not mark as coming with a valid certificate.
+      # (To sideline it: REQUIRE_DEVICE_CERT=false here AND comment out the 3 mTLS lines in nginx/snippets/staff-common.conf.)
+      REQUIRE_DEVICE_CERT: ${REQUIRE_DEVICE_CERT:-true}
       # Staff Google login (oauth2-proxy) is ON by default (set REQUIRE_STAFF_LOGIN=false + proxy_pass app:5000 in nginx to sideline it for an open demo).
       REQUIRE_STAFF_LOGIN: ${REQUIRE_STAFF_LOGIN:-true}
       MAIL_MODE: ${MAIL_MODE:-console}
@@ -342,7 +343,7 @@ services:
       - ./nginx/live:/etc/nginx/live:ro                # staff-live.conf (copied from the .example) switches the live staff door on
       # Mount only what nginx needs. Never mount the CA private key.
       - ./certs/server:/etc/nginx/certs/server:ro
-      # - ./certs/ca/ca.crt:/etc/nginx/certs/ca/ca.crt:ro  # SIDELINED: uncomment when re-enabling mTLS in nginx/snippets/staff-common.conf
+      - ./certs/ca/ca.crt:/etc/nginx/certs/ca/ca.crt:ro   # the device CA (public part): nginx checks every staff laptop against it (strict mTLS, see nginx/snippets/staff-common.conf)
       - ./certs/tailscale:/etc/nginx/certs/tailscale:ro   # the real Let's Encrypt certificate from `tailscale cert`
     networks:
       - staff_edge

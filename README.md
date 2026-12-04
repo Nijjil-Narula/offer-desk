@@ -75,7 +75,7 @@ flowchart TB
   1. *Template coverage (P1):* Live templates are SHA-256 locked and restricted to an allow-list of 8 placeholders.
   2. *Reason-coded deviations (P2):* Any staff edit to a machine draft requires a valid reason code and note before submission.
   3. *Fingerprint-locked approval (P3):* Submitting binds the exact edited PDF SHA-256; any subsequent edit voids the submission.
-- **Zero-trust access (toggleable for open demo):** Google login via `oauth2-proxy` is ON by default (`REQUIRE_STAFF_LOGIN=true`); CA-signed mTLS device certificates are currently sidelined (`REQUIRE_DEVICE_CERT=false`). Single-role separation (`STAFF_TA_EMAILS` vs `STAFF_APPROVER_EMAILS`) and nginx forged-header stripping remain active, and each gate can be switched on or off via `.env` + `nginx/snippets/staff-common.conf` (+ the `docker-compose.yml` `ca.crt` mount for mTLS). Never run with Google login off on a public address. Candidates require a 256-bit one-time link, a 6-digit OTP, and a browser-bound `__Host-` session cookie.
+- **Zero-trust access (toggleable for open demo):** Google login via `oauth2-proxy` is ON by default (`REQUIRE_STAFF_LOGIN=true`); strict mTLS is ON too (`REQUIRE_DEVICE_CERT=true`): nginx refuses any visitor without a device certificate from our own CA. Single-role separation (`STAFF_TA_EMAILS` vs `STAFF_APPROVER_EMAILS`) and nginx forged-header stripping remain active, and each gate can be switched on or off via `.env` + `nginx/snippets/staff-common.conf` (+ the `docker-compose.yml` `ca.crt` mount for mTLS). Never run with Google login off on a public address. Candidates require a 256-bit one-time link, a 6-digit OTP, and a browser-bound `__Host-` session cookie.
 - **Immutable audit log:** `audit_log` is hash-chained (`sha256(prev_hash + row)`) with PostgreSQL triggers blocking `UPDATE`, `DELETE`, and `TRUNCATE`, and rejects forbidden PII keys.
 
 ---
@@ -138,10 +138,11 @@ Controls **implemented in code today**:
    ```powershell
    .\venv\Scripts\python.exe -m db.migrate
    ```
-4. *(Optional — sidelined)* **Issue a staff mTLS device certificate** if you enable `REQUIRE_DEVICE_CERT=true` and mTLS in nginx:
+4. **Issue a staff mTLS device certificate** (strict mTLS is ON, so every staff laptop needs one). The certificate manager asks for the CA passphrase, then prints a one-time link:
    ```powershell
-   .\venv\Scripts\python.exe -m scripts.issue_device_cert --name ta-laptop-1
+   .\venv\Scripts\python.exe -m scripts.cert_manager
    ```
+   Import the downloaded `.p12` into Windows (double-click it, choose "Current User", enter its one-time password) before opening the staff dashboard.
 5. **Start the full stack:**
    ```powershell
    docker compose up -d
