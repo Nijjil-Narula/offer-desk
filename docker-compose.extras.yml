@@ -20,7 +20,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 128m
-    networks: [data]
+    networks: [obs]
 
   # Watches nginx and the WAF for attacks (brute force, scanners, probing) and RAISES ALERTS. It does not block anything (no bouncer).
   # It reads logs through the Docker socket (read-only). That socket is powerful: this is why it is opt-in. See extras/README.md.
@@ -40,7 +40,7 @@ services:
       - crowdsecconfig:/etc/crowdsec
     security_opt: ["no-new-privileges:true"]
     mem_limit: 384m
-    networks: [data]
+    networks: [obs]
 
   # Encrypted, de-duplicated backups (restic) of the folder that deploy/backup.sh fills (./backups): the database dump and the
   # OpenBao snapshot. Needs RESTIC_PASSWORD in .env. Keep that password in your password manager: without it the backups cannot be opened.
@@ -66,6 +66,10 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     restart: "no"
+
+networks:
+  obs:                      # their own network: the extras touch neither the staff side nor the candidate side
+    name: offerdesk_obs
 
 volumes:
   fluentlogs:
