@@ -238,3 +238,10 @@ You hit two awkward things, both fixed (laptop only, tested):
 - `admin_tools_check.py`: 5 new checks (reload is called; failure prints the remedy; the snippet has the resolver, the variable, and no fixed host in `proxy_pass`). 150 passed, 0 failed; with the old snippet put back, **3 of them fail**, so the fix cannot silently regress.
 
 **On Azure:** not changed (this is only on the branch). Until the fix is deployed there, after every staff change run on the server: `docker exec offerdesk-nginx nginx -s reload`.
+
+## Round 2 additions (local branch only, nothing pushed)
+- Network split: `data` became `staff_data` and `cand_data`; the portal cannot reach the staff app (checked by `network_check.py`, 16 checks).
+- Strict mTLS ON on the staff door (`mtls_check.py`, 13 checks); `live_verify` defaults to login ON and mTLS ON (`--config-only`: 19 checks).
+- Extras: Fluent Bit masking (token, e-mail, 10-digit phone) + rotation/retention; Restic with a configurable repository; CrowdSec via a read-only docker-socket-proxy; OpenBao Agent token file mode 0640 and `secret_id_ttl=720h`.
+- Small fixes: postgres, nginx and oauth2-proxy pinned by digest; gitleaks download checked against its published sha256; Tailscale installed from its apt repository; optional Cosign check (`COSIGN_VERIFY=1`, default OFF) in `deploy/deploy.sh`; WAF comment moved to the waf service.
+- NOT done yet: certificate revocation (waiting for the A/B choice) and the allow-list clean-up (waiting for which accounts to keep).

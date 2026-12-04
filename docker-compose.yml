@@ -7,7 +7,7 @@
 
 services:
   postgres:
-    image: postgres:16
+    image: postgres@sha256:3950ad7c3148ca2175ef1b6c36c9efbf78957ae8fbe8b3a5d7c35af50500382f   # postgres:16, pinned by digest; to upgrade, pull the new tag, run the phase checks, then replace the digest
     container_name: offerdesk-postgres
     restart: unless-stopped
     # Hardening: start directly as the postgres user (skips the image's root-then-gosu step), so no capabilities are needed.
@@ -174,7 +174,7 @@ services:
       - staff_edge
 
   oauth2-proxy:
-    image: quay.io/oauth2-proxy/oauth2-proxy:v7.7.1
+    image: quay.io/oauth2-proxy/oauth2-proxy@sha256:f6a4aa83a27e316114bf79664302b1ffb2cc8ce697fb479273af4feb3fb16fe3   # v7.7.1, pinned by digest
     container_name: offerdesk-oauth2-proxy
     restart: unless-stopped
     cap_drop: [ALL]                       # non-root service: needs no Linux capabilities
@@ -239,9 +239,6 @@ services:
       - cand_data
       - cand_edge
 
-  # Phase 4b: web application firewall. ModSecurity + the OWASP Core Rule Set inspect every request to
-  # /portal/ and refuse attacks with a 403. No published port: only nginx can reach it.
-  # Pinned by digest (see the image line). To upgrade: pull the new tag, run phase4_waf_check.py, then replace the digest.
   desk:                      # Phase 5: staff-side tools (draft generation). Replaced by the dashboard service in Phase 6.
     image: offerdesk-desk:latest          # app, desk and desk-check share ONE image: building any rebuilds all
     build:
@@ -288,6 +285,9 @@ services:
     networks:
       - staff_data
 
+  # Phase 4b: web application firewall. ModSecurity + the OWASP Core Rule Set inspect every request to
+  # /portal/ and refuse attacks with a 403. No published port: only nginx can reach it.
+  # Pinned by digest (see the image line). To upgrade: pull the new tag, run phase4_waf_check.py, then replace the digest.
   waf:
     image: owasp/modsecurity-crs:nginx@sha256:697812147e7eada5c668e9728c6439d4663476c69f68635d24fb7878aac0f26a   # pinned (image built 2026-11-19); to upgrade, pull the new tag, run phase4_waf_check.py, then replace the digest
     container_name: offerdesk-waf
@@ -318,7 +318,7 @@ services:
       - cand_edge
 
   nginx:
-    image: nginx:1.27-alpine
+    image: nginx@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10   # nginx:1.27-alpine, pinned by digest
     container_name: offerdesk-nginx
     restart: unless-stopped
     # Hardening: master starts as root only to drop to the nginx user, so it keeps just CHOWN, SETUID and SETGID.
