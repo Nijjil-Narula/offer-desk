@@ -7,7 +7,7 @@ you only paste the commands below.
 | Thing | Lives |
 |---|---|
 | The application | two Docker images built and tested by CI, pulled from GitHub (`ghcr.io/<owner>/offer-desk/desk` and `/portal`) |
-| Database and Vault data | Docker volumes `pgdata` and `vaultdata` on the server's disk |
+| Database and Vault data | Docker volumes `pgdata` and `baodata` on the server's disk |
 | Secrets | `.env` and `certs/` on the server only. They are never in Git. |
 | How people reach it | Tailscale Funnel: no inbound port is opened on the cloud firewall |
 
@@ -99,7 +99,7 @@ sudo tailscale funnel --bg --https=443 https+insecure://127.0.0.1:8444     # can
 sudo tailscale funnel --bg --tcp=8443 tcp://127.0.0.1:8443                 # staff door (mutual TLS, ends in nginx)
 tailscale funnel status
 ```
-Then open the staff dashboard (`https://<host>:8443`). Note: both Google login (`oauth2-proxy`, `REQUIRE_STAFF_LOGIN=false`) and device certificates (`REQUIRE_DEVICE_CERT=false`) are currently sidelined—keep port 8443 private or re-enable Google login (`REQUIRE_STAFF_LOGIN=true` + `proxy_pass http://oauth2-proxy:4180;` in `nginx/snippets/staff-common.conf`) before exposing 8443 broadly.
+Then open the staff dashboard (`https://<host>:8443`). Note: Google login (`oauth2-proxy`, `REQUIRE_STAFF_LOGIN=true`) is ON by default; device certificates (`REQUIRE_DEVICE_CERT=false`) are sidelined. If you ever sideline Google login too, keep port 8443 private (turn Funnel off on 8443: `sudo tailscale funnel --tcp=8443 off`).
 
 **12. Verify.** Follow `LIVE_DEMO_RUNBOOK.md` (`scripts/live_verify.py`) against `<host>`. Then log in as a TA from a device with a certificate.
 
@@ -169,9 +169,9 @@ Two small programs, both run on the server from `/opt/offer-desk`. Neither needs
 ```
 cd /opt/offer-desk && .venv/bin/python -m scripts.staff_manager
 ```
-Google login (`oauth2-proxy`) is currently sidelined (`REQUIRE_STAFF_LOGIN=false` and `nginx` routes straight to `app:5000`, so no email is checked). To turn Google login back on:
-1. In `nginx/snippets/staff-common.conf`, swap `proxy_pass http://app:5000;` back to `proxy_pass http://oauth2-proxy:4180;`.
-2. Set `REQUIRE_STAFF_LOGIN=true` in `.env` (`.venv/bin/python -m scripts.set_env REQUIRE_STAFF_LOGIN=true`) and restart `app` and `nginx`.
+Google login (`oauth2-proxy`) is ON by default (`REQUIRE_STAFF_LOGIN=true`, and `nginx` routes through `oauth2-proxy:4180`). To SIDELINE it for a private open demo only:
+1. In `nginx/snippets/staff-common.conf`, swap to `proxy_pass http://app:5000;`.
+2. Set `REQUIRE_STAFF_LOGIN=false` in `.env` (`.venv/bin/python -m scripts.set_env REQUIRE_STAFF_LOGIN=false`) and restart `app` and `nginx`. Turn this back on afterwards.
 
 `staff_manager` asks for the email, then whether the person is a **TA** or the **approver**, shows what will change, and asks before applying.
 - There can be many TAs but **only one approver**. A new approver *replaces* the old one (it asks you first).
@@ -197,7 +197,7 @@ Send the file and the password by **different channels**. The tool closes itself
 The list on the main page shows every certificate and when it expires, so you can re-issue before the year is up.
 
 Good to know:
-- While both `REQUIRE_STAFF_LOGIN` and `REQUIRE_DEVICE_CERT` are sidelined (`false`), no Google login or device certificate is checked on port 8443. Re-enable `REQUIRE_STAFF_LOGIN=true` for Google login (and `REQUIRE_DEVICE_CERT=true` for mTLS device certs).
+- `REQUIRE_STAFF_LOGIN=true` (Google login) is the default. `REQUIRE_DEVICE_CERT` is still sidelined (`false`); set it to `true` for mTLS device certs. If BOTH are `false`, nothing is checked on port 8443.
 - Certificates last 365 days. A new laptop for the same person is a new certificate with a new name. Phones and tablets are not tested.
 - The website padlock is a normal public certificate, so no CA has to be installed on the device.
 - **When someone leaves:** remove them with `staff_manager`. Access ends immediately. Their certificate cannot be revoked one at a time (a known limit),

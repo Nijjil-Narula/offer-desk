@@ -5,7 +5,7 @@ Two doors, one laptop:
 | Door | Public address | Path | Protection |
 |---|---|---|---|
 | Candidate portal | `https://<host>` (443) | Funnel ends TLS, sends HTTPS to nginx `:8444` | ModSecurity WAF, one-time link + email code, `__Host-od_session` cookie |
-| Staff dashboard | `https://<host>:8443` | Funnel passes the **raw TCP** to nginx `:8443`; nginx ends the TLS itself with the real Let's Encrypt certificate | Both Google login (`REQUIRE_STAFF_LOGIN=false`) and mTLS device certificate (`REQUIRE_DEVICE_CERT=false`) are currently sidelined for open demo testing |
+| Staff dashboard | `https://<host>:8443` | Funnel passes the **raw TCP** to nginx `:8443`; nginx ends the TLS itself with the real Let's Encrypt certificate | Google login (`REQUIRE_STAFF_LOGIN=true`, default ON); the mTLS device certificate (`REQUIRE_DEVICE_CERT=false`) is currently sidelined |
 
 `<host>` is your Tailscale name, `<device>.<tailnet>.ts.net`. Nothing is published on any other port; port 10000 is never opened.
 

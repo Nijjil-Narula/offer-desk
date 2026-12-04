@@ -245,7 +245,7 @@ def staff_checks(door: Door, cert, key, expected_redirect: str, tmp: Path,
         p = door.request("/cases/new", method="POST", cert=cert, key=key, body=b"x=1", headers={"Content-Type": "application/x-www-form-urlencoded", **FORGED})
         check("an unauthenticated POST never reaches the dashboard", p.kind == "response" and p.status != 200 and b"Offer Desk" not in p.body, describe(p))
     else:
-        record("INFO", "Google login (oauth2-proxy) checks skipped (sidelined; pass --require-staff-login when enabled)")
+        record("INFO", "Google login (oauth2-proxy) checks skipped (sidelined; the default expects it ON, so use --no-require-staff-login only for an open demo)")
         p = door.request("/", cert=cert, key=key)
         check("staff dashboard opens directly when oauth2-proxy is sidelined", p.kind == "response" and p.status == 200 and b"Offer Desk" in p.body, describe(p))
         p = door.request("/", cert=cert, key=key, headers=FORGED)
@@ -380,7 +380,7 @@ def config_checks(host: str | None, env_path: Path, expected_redirect: str | Non
     check("email is real SMTP (MAIL_MODE=smtp with SMTP_USER and an app password set)",
           env.get("MAIL_MODE", "").lower() == "smtp" and not placeholder(env.get("SMTP_USER", "")) and not placeholder(env.get("SMTP_APP_PASSWORD", "")), f"MAIL_MODE={env.get('MAIL_MODE', '')!r}")
     require_cert = env.get("REQUIRE_DEVICE_CERT", "").strip().lower() in ("1", "true", "yes", "on")
-    require_login = env.get("REQUIRE_STAFF_LOGIN", "").strip().lower() in ("1", "true", "yes", "on")
+    require_login = env.get("REQUIRE_STAFF_LOGIN", "true").strip().lower() in ("1", "true", "yes", "on")
     record("INFO", f"REQUIRE_DEVICE_CERT is {'ON (strict mTLS)' if require_cert else 'OFF (device-certificate check sidelined)'}")
     record("INFO", f"REQUIRE_STAFF_LOGIN is {'ON (Google login via oauth2-proxy)' if require_login else 'OFF (oauth2-proxy sidelined)'}")
     ta = {e.strip().lower() for e in re.split(r"[,;\s]+", env.get("STAFF_TA_EMAILS", "")) if e.strip()}
@@ -468,7 +468,7 @@ def main() -> int:
     ap.add_argument("--client-cert", help="PEM certificate of a valid device (from scripts.issue_device_cert --pem)")
     ap.add_argument("--client-key", help="PEM private key for --client-cert")
     ap.add_argument("--require-device-cert", action="store_true", help="expect strict mTLS device-certificate enforcement on the staff door")
-    ap.add_argument("--require-staff-login", action="store_true", help="expect Google OAuth (oauth2-proxy) enforcement on the staff door")
+    ap.add_argument("--require-staff-login", action=argparse.BooleanOptionalAction, default=True, help="expect Google OAuth (oauth2-proxy) enforcement on the staff door (default); use --no-require-staff-login for a sidelined demo")
     ap.add_argument("--expected-redirect", help="default: https://<host>:8443/oauth2/callback")
     ap.add_argument("--connect-ip", help="connect to this IP address but keep the host name for TLS (to test the public Funnel path from the laptop)")
     ap.add_argument("--cafile", help="extra trusted root certificate. Only for testing with a private CA; not needed for Funnel")

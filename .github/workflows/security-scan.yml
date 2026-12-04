@@ -1,0 +1,61 @@
+name: Security scan
+# Informational for now (continue-on-error): it reports problems but cannot block a merge or a deploy.
+# Run it on a few PRs, fix or accept what it finds, then remove continue-on-error to make it a gate.
+# Baseline on the laptop (2-3 Dec 2026): pip-audit clean; Bandit 0 high, 2 medium (false positives), 28 low; Hadolint warnings only;
+# Semgrep 3 findings, all in the old app/ test folder (a missing USER line and 2 hand-built-HTML warnings on already-escaped values);
+# Grype: hundreds of Debian base-image CVEs but NO critical or high one that has a fix available.
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  python:
+    name: Python dependencies and code (pip-audit, Bandit)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - run: pip install pip-audit bandit
+      - name: Known vulnerabilities in the pinned dependencies
+        run: pip-audit -r requirements.txt
+      - name: Bandit (medium and high findings)
+        run: bandit -r core desk portal scripts db -ll
+  dockerfiles:
+    name: Dockerfile lint (Hadolint)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Lint both Dockerfiles
+        run: |
+          for f in desk/Dockerfile portal/Dockerfile; do
+            echo "== $f"; docker run --rm -i hadolint/hadolint hadolint --failure-threshold error - < "$f"
+          done
+  semgrep:
+    name: Semgrep (code patterns)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Scan with the Python, Flask, Dockerfile and secrets rule sets
+        run: |
+          docker run --rm -v "$PWD:/src:ro" semgrep/semgrep@sha256:0c8dfa7aa1ca8c50233ec9110e8cd88d139dedd603d56507493f74c6f4b3e062             semgrep scan --config p/python --config p/flask --config p/dockerfile --config p/secrets --metrics=off             --exclude venv --exclude '*_check.py' --error /src
+  grype:
+    name: Grype (vulnerabilities in the built images)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Build the two images
+        run: |
+          docker build -f desk/Dockerfile -t offerdesk-desk:scan .
+          docker build -f portal/Dockerfile -t offerdesk-portal:scan .
+      - name: Fail on a critical or high vulnerability that already has a fix
+        run: |
+          for img in offerdesk-desk:scan offerdesk-portal:scan; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock anchore/grype@sha256:661583704a253c0448ed63998b5ea2cd9d5a76ee71eedc4aed439b8ce3e93a1c               "docker:$img" --only-fixed --fail-on high
+          done

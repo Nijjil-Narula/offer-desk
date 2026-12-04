@@ -1,0 +1,75 @@
+# OPTIONAL add-ons, kept out of the main docker-compose.yml so the normal stack is unchanged. Nothing here starts unless you ask:
+#   docker compose -f docker-compose.yml -f docker-compose.extras.yml --profile logs up -d fluent-bit
+#   docker compose -f docker-compose.yml -f docker-compose.extras.yml --profile ids  up -d crowdsec
+#   docker compose -f docker-compose.yml -f docker-compose.extras.yml --profile backup run --rm restic
+# See extras/README.md. Images are pinned by digest.
+services:
+  # Collects every container's log lines into ONE file (the "logs" volume) so they can be kept and searched in one place.
+  fluent-bit:
+    profiles: ["logs"]
+    image: fluent/fluent-bit@sha256:945b0bdb80ff2886cebedbfa5130d0856877320368b7d9bd0431512907b75177   # 4.0
+    container_name: offerdesk-fluent-bit
+    restart: unless-stopped
+    command: ["/fluent-bit/bin/fluent-bit", "-c", "/fluent-bit/etc/fluent-bit.conf"]
+    volumes:
+      - ./extras/fluent-bit/fluent-bit.conf:/fluent-bit/etc/fluent-bit.conf:ro
+      - ./extras/fluent-bit/parsers.conf:/fluent-bit/etc/parsers.conf:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro      # where Docker keeps each container's log file
+      - fluentlogs:/logs
+      - fluentstate:/state
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    networks: [data]
+
+  # Watches nginx and the WAF for attacks (brute force, scanners, probing) and RAISES ALERTS. It does not block anything (no bouncer).
+  # It reads logs through the Docker socket (read-only). That socket is powerful: this is why it is opt-in. See extras/README.md.
+  crowdsec:
+    profiles: ["ids"]
+    image: crowdsecurity/crowdsec@sha256:26841bec239f53c74f5ac35ca89166b0566c511a449c4852d3187c8a62faf4ed   # v1.7.0
+    container_name: offerdesk-crowdsec
+    restart: unless-stopped
+    environment:
+      COLLECTIONS: "crowdsecurity/nginx crowdsecurity/base-http-scenarios"
+      DISABLE_ONLINE_API: "true"          # no signal sharing with the CrowdSec cloud
+      GID: "1000"
+    volumes:
+      - ./extras/crowdsec/acquis.yaml:/etc/crowdsec/acquis.yaml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - crowdsecdata:/var/lib/crowdsec/data
+      - crowdsecconfig:/etc/crowdsec
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 384m
+    networks: [data]
+
+  # Encrypted, de-duplicated backups (restic) of the folder that deploy/backup.sh fills (./backups): the database dump and the
+  # OpenBao snapshot. Needs RESTIC_PASSWORD in .env. Keep that password in your password manager: without it the backups cannot be opened.
+  restic:
+    profiles: ["backup"]
+    image: restic/restic@sha256:39d9072fb5651c80d75c7a811612eb60b4c06b32ffe87c2e9f3c7222e1797e76   # 0.18.1
+    container_name: offerdesk-restic
+    environment:
+      RESTIC_PASSWORD: ${RESTIC_PASSWORD:?set RESTIC_PASSWORD in .env (and in your password manager)}
+      RESTIC_REPOSITORY: /repo
+    volumes:
+      - ./backups:/data:ro
+      - resticrepo:/repo
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        restic cat config >/dev/null 2>&1 || restic init
+        restic backup /data --tag offerdesk
+        restic forget --tag offerdesk --keep-daily 14 --keep-weekly 8 --prune
+        restic check
+        restic snapshots --compact
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+
+volumes:
+  fluentlogs:
+  fluentstate:
+  crowdsecdata:
+  crowdsecconfig:
+  resticrepo:

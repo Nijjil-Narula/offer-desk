@@ -16,7 +16,7 @@ vault-unseal helper unseals it by itself within seconds.
 
 DEMO TRADE-OFF: the unseal key is kept in .env next to the other secrets. Anyone who can read the project folder can unseal
 Vault. Production uses Google Cloud KMS auto-unseal and no key sits in a file. Keep the key and the root token in your
-password manager too; if the Docker volume "vaultdata" is deleted (docker compose down -v), the cases cannot be recovered."""
+password manager too; if the Docker volume "baodata" is deleted (docker compose down -v), the cases cannot be recovered."""
 from __future__ import annotations
 
 import argparse
@@ -50,13 +50,13 @@ class Cli:
     def run(self, args: list[str], token: str | None = None, stdin: str | None = None, timeout: int = 60) -> subprocess.CompletedProcess:
         env = dict(os.environ)
         if token:
-            env["VAULT_TOKEN"] = token                      # passed through the environment, never on a command line
+            env["BAO_TOKEN"] = token                      # passed through the environment, never on a command line
         else:
-            env.pop("VAULT_TOKEN", None)
+            env.pop("BAO_TOKEN", None)
         if self.mode == "compose":
-            cmd = ["docker", "compose", "exec", "-T"] + (["-e", "VAULT_TOKEN"] if token else []) + ["vault", "vault"] + args
+            cmd = ["docker", "compose", "exec", "-T"] + (["-e", "BAO_TOKEN"] if token else []) + ["vault", "bao"] + args
         else:
-            cmd = ["vault"] + args
+            cmd = ["bao"] + args
         try:
             return subprocess.run(cmd, input=stdin, capture_output=True, text=True, env=env, timeout=timeout, cwd=str(ROOT))
         except FileNotFoundError:
@@ -130,12 +130,12 @@ def initialise(cli: Cli, env_path: Path, force_new: bool, say) -> tuple[str, str
                              "If you are sure, run again with --force-new")
     r = cli.run(["operator", "init", "-key-shares=1", "-key-threshold=1", "-format=json"])
     if r.returncode != 0:
-        raise BootstrapError("vault operator init failed: " + (r.stderr.strip().splitlines() or ["(no message)"])[-1][:160])
+        raise BootstrapError("bao operator init failed: " + (r.stderr.strip().splitlines() or ["(no message)"])[-1][:160])
     data = json.loads(r.stdout)
     key = (data.get("unseal_keys_b64") or [""])[0]
     root = data.get("root_token", "")
     if not key or not root:
-        raise BootstrapError("vault operator init returned no key or token")
+        raise BootstrapError("bao operator init returned no key or token")
     backup_dir = ROOT / "secrets"
     backup_dir.mkdir(exist_ok=True)
     backup = backup_dir / f"vault-init-backup-{datetime.now():%Y%m%d-%H%M%S}.json"

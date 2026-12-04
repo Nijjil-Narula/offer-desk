@@ -1,0 +1,49 @@
+# OPTIONAL: OpenBao Agent. Start with:  docker compose -f docker-compose.yml -f docker-compose.agent.yml up -d
+# After running  extras/agent/agent-setup.sh  once. Then the app and the portal take their token from a file the Agent keeps renewed
+# (VAULT_TOKEN_FILE) instead of VAULT_APP_TOKEN in .env. To go back, just stop using this file:  docker compose up -d
+services:
+  openbao-agent:
+    image: openbao/openbao@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+    container_name: offerdesk-openbao-agent
+    restart: unless-stopped
+    depends_on:
+      vault:
+        condition: service_healthy
+    user: "100:1000"               # the image's own "openbao" user; the token volume is given to it by extras/agent/agent-setup.sh
+    command: ["bao", "agent", "-config=/agent/agent.hcl"]
+    environment:
+      BAO_ADDR: http://vault:8200
+    volumes:
+      - ./extras/agent/agent.hcl:/agent/agent.hcl:ro
+      - agentcreds:/creds:ro
+      - agenttoken:/token
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 96m
+    networks: [data]
+
+  app:
+    environment:
+      VAULT_TOKEN_FILE: /token/token
+      VAULT_APP_TOKEN: ""          # no static token any more
+    volumes:
+      - agenttoken:/token:ro
+    depends_on:
+      openbao-agent:
+        condition: service_started
+
+  portal:
+    environment:
+      VAULT_TOKEN_FILE: /token/token
+      VAULT_APP_TOKEN: ""
+    volumes:
+      - agenttoken:/token:ro
+    depends_on:
+      openbao-agent:
+        condition: service_started
+
+volumes:
+  agentcreds:
+    name: offerdesk_agentcreds      # fixed name, so extras/agent/agent-setup.sh can write to it
+  agenttoken:
+    name: offerdesk_agenttoken

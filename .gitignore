@@ -48,3 +48,6 @@ build/
 *.egg-info/
 .vscode/
 .idea/
+
+# local backups made by deploy/backup.sh (BACKUP_DIR=./backups) and read by the restic extra
+backups/

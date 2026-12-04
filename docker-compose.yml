@@ -10,6 +10,15 @@ services:
     image: postgres:16
     container_name: offerdesk-postgres
     restart: unless-stopped
+    # Hardening: start directly as the postgres user (skips the image's root-then-gosu step), so no capabilities are needed.
+    user: postgres
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true                       # the data volume below stays writable; only these two small RAM folders besides it
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+      - /var/run/postgresql:rw,noexec,nosuid,size=2m,uid=999,gid=999,mode=2775   # unix socket + pid file
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -26,33 +35,40 @@ services:
     networks:
       - data
 
-  vault:
-    image: hashicorp/vault:1.18
+  vault:                     # now OpenBao (open-source fork of Vault, same API: the app's hvac client is unchanged). Service name kept to keep .env and the app untouched.
+    image: openbao/openbao@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9   # pinned by digest (OpenBao 2.7.3)
     container_name: offerdesk-vault
     restart: unless-stopped
+    # Hardening: drop every capability, add back only what the image entrypoint needs to chown its folders and step down from root to 'openbao'.
+    cap_drop:
+      - ALL
     cap_add:
-      - IPC_LOCK
-    # Persistent storage (integrated/Raft, on the named volume "vaultdata") instead of dev mode, so the encryption keys
-    # survive a restart of Docker or of the laptop. It starts SEALED; vault-unseal (below) unseals it. Config: vault/config/vault.hcl
-    command: ["vault", "server", "-config=/vault/config/vault.hcl"]
+      - CHOWN
+      - SETUID
+      - SETGID
+    security_opt:
+      - no-new-privileges:true
+    # Persistent storage (integrated/Raft, on the named volume "baodata"). It starts SEALED; vault-unseal (below) unseals it.
+    command: ["bao", "server", "-config=/openbao/config/openbao.hcl"]
     environment:
-      VAULT_ADDR: http://127.0.0.1:8200
+      BAO_ADDR: http://127.0.0.1:8200
     ports:
       - "127.0.0.1:8200:8200"   # localhost only
     volumes:
-      - ./vault/config/vault.hcl:/vault/config/vault.hcl:ro
-      - vaultdata:/vault/file
-    healthcheck:                # healthy only when initialised AND unsealed (vault status exits 0 only then)
-      test: ["CMD-SHELL", "vault status >/dev/null 2>&1 || exit 1"]
+      - ./vault/config/vault.hcl:/openbao/config/openbao.hcl:ro
+      - baodata:/openbao/file
+    healthcheck:                # healthy only when initialised AND unsealed (bao status exits 0 only then)
+      test: ["CMD-SHELL", "bao status >/dev/null 2>&1 || exit 1"]
       interval: 5s
       timeout: 3s
       retries: 20
     networks:
       - data
 
-  # Keeps Vault unsealed after every restart (demo only: the unseal key is in .env; production uses Cloud KMS auto-unseal).
+  # Keeps OpenBao unsealed after every restart (demo only: the unseal key is in .env; production uses Cloud KMS auto-unseal).
+  # Uses plain wget (see vault/unseal.sh), not the 180 MB bao program, so it needs only a few MiB of RAM.
   vault-unseal:
-    image: hashicorp/vault:1.18
+    image: openbao/openbao@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
     container_name: offerdesk-vault-unseal
     restart: unless-stopped
     depends_on:
@@ -60,24 +76,29 @@ services:
         condition: service_started
     entrypoint: ["/bin/sh", "/unseal.sh"]
     environment:
-      VAULT_ADDR: http://vault:8200
+      BAO_ADDR: http://vault:8200
       VAULT_UNSEAL_KEY: ${VAULT_UNSEAL_KEY:-}
     volumes:
       - ./vault/unseal.sh:/unseal.sh:ro
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
     networks:
       - data
 
   # One-shot helper. Turns on the transit (encryption) engine, writes a least-privilege
   # policy, and creates the scoped token the app uses. The app never sees the root token.
   vault-init:
-    image: hashicorp/vault:1.18
+    image: openbao/openbao@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
     container_name: offerdesk-vault-init
     depends_on:
       vault:
         condition: service_healthy
     environment:
-      VAULT_ADDR: http://vault:8200
-      VAULT_TOKEN: ${VAULT_DEV_ROOT_TOKEN}
+      BAO_ADDR: http://vault:8200
+      BAO_TOKEN: ${VAULT_DEV_ROOT_TOKEN}
       APP_TOKEN: ${VAULT_APP_TOKEN:?set VAULT_APP_TOKEN in .env}
     volumes:
       - ./vault/app-policy.hcl:/policy/app-policy.hcl:ro
@@ -85,14 +106,18 @@ services:
     command:
       - |
         set -e
-        vault secrets list | grep -q '^transit/' || vault secrets enable transit
-        vault secrets list | grep -q '^secret/' || vault secrets enable -path=secret -version=2 kv
-        vault policy write offerdesk-app /policy/app-policy.hcl
-        vault token lookup "$$APP_TOKEN" >/dev/null 2>&1 || \
-          vault token create -id="$$APP_TOKEN" -policy=offerdesk-app -no-default-policy \
+        bao secrets list | grep -q '^transit/' || bao secrets enable transit
+        bao secrets list | grep -q '^secret/' || bao secrets enable -path=secret -version=2 kv
+        bao policy write offerdesk-app /policy/app-policy.hcl
+        bao token lookup "$$APP_TOKEN" >/dev/null 2>&1 || \
+          bao token create -id="$$APP_TOKEN" -policy=offerdesk-app -no-default-policy \
             -orphan -period=768h -display-name=offerdesk-app >/dev/null
         echo "transit engine, app policy and app token ready"
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     networks:
       - data
 
@@ -105,6 +130,9 @@ services:
       dockerfile: desk/Dockerfile
     container_name: offerdesk-app
     restart: unless-stopped
+    cap_drop: [ALL]                       # non-root service: needs no Linux capabilities
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       postgres:
         condition: service_healthy
@@ -124,8 +152,8 @@ services:
       STAFF_PUBLIC_ORIGIN: ${STAFF_PUBLIC_ORIGIN:-https://localhost:8443}
       # Device-certificate mTLS is sidelined by default (set REQUIRE_DEVICE_CERT=true + enable mTLS in nginx to re-enable).
       REQUIRE_DEVICE_CERT: ${REQUIRE_DEVICE_CERT:-false}
-      # Staff Google login (oauth2-proxy) is sidelined by default (no email checked; set REQUIRE_STAFF_LOGIN=true + proxy_pass oauth2-proxy:4180 in nginx to re-enable).
-      REQUIRE_STAFF_LOGIN: ${REQUIRE_STAFF_LOGIN:-false}
+      # Staff Google login (oauth2-proxy) is ON by default (set REQUIRE_STAFF_LOGIN=false + proxy_pass app:5000 in nginx to sideline it for an open demo).
+      REQUIRE_STAFF_LOGIN: ${REQUIRE_STAFF_LOGIN:-true}
       MAIL_MODE: ${MAIL_MODE:-console}
       SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
       SMTP_PORT: ${SMTP_PORT:-587}
@@ -146,6 +174,9 @@ services:
     image: quay.io/oauth2-proxy/oauth2-proxy:v7.7.1
     container_name: offerdesk-oauth2-proxy
     restart: unless-stopped
+    cap_drop: [ALL]                       # non-root service: needs no Linux capabilities
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       - app
     environment:
@@ -177,6 +208,9 @@ services:
       dockerfile: portal/Dockerfile
     container_name: offerdesk-portal
     restart: unless-stopped
+    cap_drop: [ALL]                       # non-root service: needs no Linux capabilities
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       postgres:
         condition: service_healthy
@@ -204,7 +238,7 @@ services:
 
   # Phase 4b: web application firewall. ModSecurity + the OWASP Core Rule Set inspect every request to
   # /portal/ and refuse attacks with a 403. No published port: only nginx can reach it.
-  # The "nginx" tag is a rolling tag, fine for this prototype; pin a dated tag before any real use.
+  # Pinned by digest (see the image line). To upgrade: pull the new tag, run phase4_waf_check.py, then replace the digest.
   desk:                      # Phase 5: staff-side tools (draft generation). Replaced by the dashboard service in Phase 6.
     image: offerdesk-desk:latest          # app, desk and desk-check share ONE image: building any rebuilds all
     build:
@@ -252,9 +286,14 @@ services:
       - data
 
   waf:
-    image: owasp/modsecurity-crs:nginx
+    image: owasp/modsecurity-crs:nginx@sha256:697812147e7eada5c668e9728c6439d4663476c69f68635d24fb7878aac0f26a   # pinned (image built 2026-11-19); to upgrade, pull the new tag, run phase4_waf_check.py, then replace the digest
     container_name: offerdesk-waf
     restart: unless-stopped
+    # Hardening: already runs as uid 101 with no capabilities, so these cost nothing. NOT read-only: the image's entrypoint
+    # generates its config under /etc/nginx, /etc/modsecurity.d and /opt/owasp-crs at every start.
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       - portal
     environment:
@@ -279,6 +318,17 @@ services:
     image: nginx:1.27-alpine
     container_name: offerdesk-nginx
     restart: unless-stopped
+    # Hardening: master starts as root only to drop to the nginx user, so it keeps just CHOWN, SETUID and SETGID.
+    # Ports are above 1024 (no NET_BIND_SERVICE). Read-only root filesystem; only these small RAM folders are writable.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx:rw,noexec,nosuid,size=64m   # request-body and proxy temp files (resume upload is at most 6 MB)
+      - /run:rw,noexec,nosuid,size=4m                # pid file
+      - /tmp:rw,noexec,nosuid,size=16m
     depends_on:
       - oauth2-proxy
     ports:
@@ -298,7 +348,7 @@ services:
 
 volumes:
   pgdata:
-  vaultdata:
+  baodata:
 
 networks:
   # data: databases + the apps that use them. staff_edge: nginx, oauth2-proxy and the staff app ONLY.
