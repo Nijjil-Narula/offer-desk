@@ -255,3 +255,6 @@ You hit two awkward things, both fixed (laptop only, tested):
 - Migration Shamir to static was tried on a COPY of the laptop volume: it works (`sys/unseal` with `migrate: true`, then self-unseals on every restart, existing keys still encrypt/decrypt). The real laptop volume has NOT been migrated: that is your decision.
 - Azure (written, not run on Azure): `extras/vtpm/seal_to_vtpm.sh`, `extras/vtpm/openbao-seal.service`, `extras/vtpm/README.md`. Tested only against a software TPM in a container.
 - `scripts/seal_check.py`: 27 checks in a separate throw-away compose project.
+
+### Laptop volume migrated to the static seal (2026-12-04)
+The real laptop `baodata` volume was migrated from Shamir to the static seal (backups first: pg_dump, Raft snapshot, volume tar under `backups/seal-migration-*`). OpenBao now unseals itself on every restart; `VAULT_UNSEAL_KEY` is empty in `.env`; the old key is only a RECOVERY key (one-time note under `secrets/`, delete it after it is saved). `scripts/case_decrypt_check.py` (read-only) proves existing cases still decrypt: `docker exec -i offerdesk-app python - < scripts/case_decrypt_check.py`. Rollback: restore `backups/seal-migration-*/baodata-volume.tgz` into the volume and `env.before` as `.env`, with `VAULT_CONFIG_FILE=./vault/config/vault-shamir.hcl` and `--profile legacy-unseal`.
