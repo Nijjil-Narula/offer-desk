@@ -200,8 +200,9 @@ Good to know:
 - Both gates are ON: Google login (`REQUIRE_STAFF_LOGIN=true`) and strict mTLS (`REQUIRE_DEVICE_CERT=true`). If BOTH were `false`, nothing would be checked on port 8443.
 - Certificates last 365 days. A new laptop for the same person is a new certificate with a new name. Phones and tablets are not tested.
 - The website padlock is a normal public certificate, so no CA has to be installed on the device.
-- **When someone leaves:** remove them with `staff_manager`. Access ends immediately. Their certificate cannot be revoked one at a time (a known limit),
-  but it is useless without a login. To invalidate EVERY certificate, replace the CA.
+- **When someone leaves or loses a laptop:** remove them with `staff_manager` (access ends immediately), and revoke the laptop's certificate with
+  `python -m scripts.cert_revoke --name <device>` (it asks for the CA passphrase, rebuilds `certs/ca/ca.crl` and reloads nginx). The signed list is valid
+  180 days: run `--rebuild` before then (live_verify warns at 30 days). To invalidate EVERY certificate, replace the CA.
 
 ## Never do this
 - `docker compose down -v` deletes the Vault volume. Every case becomes unreadable for ever.

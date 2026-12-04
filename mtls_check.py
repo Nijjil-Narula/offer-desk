@@ -95,8 +95,9 @@ def static_part() -> None:
         check(f"{key} is switched on in the snippet", any(l.startswith(key) for l in live))
     check("ssl_verify_client is 'on' (strict), not 'optional'", any(re.match(r"ssl_verify_client\s+on;", l) for l in live))
     compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
-    check("the CA file is mounted into nginx in docker-compose.yml",
-          any(re.match(r"-\s+\./certs/ca/ca\.crt:/etc/nginx/certs/ca/ca\.crt:ro", l.strip()) for l in compose.splitlines() if not l.strip().startswith("#")))
+    check("the CA folder (ca.crt and ca.crl) is mounted into nginx in docker-compose.yml",
+          any(re.match(r"-\s+\./certs/ca:/etc/nginx/certs/ca:ro", l.strip()) for l in compose.splitlines() if not l.strip().startswith("#")))
+    check("ssl_crl is switched on in the snippet (revoked devices are refused)", any(l.startswith("ssl_crl") for l in live))
     # NEGATIVE: the same test applied to a copy with the lines commented out must fail
     off = "\n".join("# " + l if l.strip().startswith(("ssl_client_certificate", "ssl_verify_client", "ssl_verify_depth")) else l for l in snippet.splitlines())
     off_live = [l.strip() for l in off.splitlines() if not l.strip().startswith("#")]
@@ -117,6 +118,11 @@ def live_part() -> None:
         ssl(work, "openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=localhost' -keyout server-key.pem -out server.pem && "
                   "mkdir -p certs/server certs/ca certs/tailscale live && cp server.pem server-key.pem certs/server/ && cp ourca.crt certs/ca/ca.crt && "
                   "cp server.pem certs/tailscale/live.crt && cp server-key.pem certs/tailscale/live.key && chmod -R a+r .")
+        # an (empty) signed revocation list: the project's snippet names one, nginx will not start without it
+        r = ssl(work, "mkdir -p db && : > db/index.txt && echo 01 > db/crlnumber && printf '[ca]\\ndefault_ca=c\\n[c]\\ndatabase=db/index.txt\\ncrlnumber=db/crlnumber\\n"
+                      "certificate=ourca.crt\\nprivate_key=ourca.key\\ndefault_md=sha256\\ndefault_crl_days=30\\n' > ca.cnf && "
+                      "openssl ca -config ca.cnf -gencrl -out certs/ca/ca.crl && chmod a+r certs/ca/ca.crl")
+        assert r.returncode == 0, r.stderr
         (work / "standin.py").write_text(STANDIN, encoding="utf-8")
         sh(["docker", "network", "rm", NET])
         sh(["docker", "network", "create", NET])

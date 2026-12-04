@@ -409,7 +409,10 @@ def config_checks(host: str | None, env_path: Path, expected_redirect: str | Non
         check("nginx: the staff door requires a device certificate (ssl_verify_client on)", re.search(r"ssl_verify_client\s+on\s*;", snippet) is not None)
         check("nginx: the device CA is named (ssl_client_certificate) and docker-compose mounts certs/ca/ca.crt into nginx",
               re.search(r"ssl_client_certificate\s+/etc/nginx/certs/ca/ca\.crt\s*;", snippet) is not None
-              and any(re.match(r"-\s+\./certs/ca/ca\.crt:/etc/nginx/certs/ca/ca\.crt:ro", l.strip()) for l in compose.splitlines() if not l.strip().startswith("#")))
+              and any(re.match(r"-\s+\./certs/ca(/ca\.crt)?:/etc/nginx/certs/ca(/ca\.crt)?:ro", l.strip()) for l in compose.splitlines() if not l.strip().startswith("#")))
+        check("nginx: revoked devices are refused (ssl_crl names the list, and the folder holding it is mounted)",
+              re.search(r"ssl_crl\s+/etc/nginx/certs/ca/ca\.crl\s*;", snippet) is not None
+              and any(re.match(r"-\s+\./certs/ca:/etc/nginx/certs/ca:ro", l.strip()) for l in compose.splitlines() if not l.strip().startswith("#")))
         check("nginx: nowhere is client-certificate checking made optional or switched off",
               not any(re.search(r"ssl_verify_client\s+(optional|optional_no_ca|off)\b", t) for t in stripped.values()))
     else:
@@ -436,6 +439,14 @@ def config_checks(host: str | None, env_path: Path, expected_redirect: str | Non
     check("the Tailscale certificate and key are in certs/tailscale/ (tailscale cert ...)", crt.is_file() and keyf.is_file())
     if require_cert:
         check("the device CA certificate is in place (certs/ca/ca.crt)", (ROOT / "certs" / "ca" / "ca.crt").is_file())
+        crl_file = ROOT / "certs" / "ca" / "ca.crl"
+        check("the revocation list exists (certs/ca/ca.crl): without it nginx will not start", crl_file.is_file(),
+              "create it once:  python -m scripts.cert_revoke --rebuild")
+        if crl_file.is_file() and find_openssl():
+            from scripts.cert_revoke import WARN_DAYS, crl_days_left
+            left = crl_days_left(ROOT, find_openssl())
+            check(f"the revocation list is valid for more than {WARN_DAYS} more days (an expired list locks EVERY device out)",
+                  left is not None and left > WARN_DAYS, "rebuild it:  python -m scripts.cert_revoke --rebuild")
     exe = find_openssl()
     if crt.is_file() and exe:
         r = subprocess.run([exe, "x509", "-in", str(crt), "-noout", "-checkend", str(14 * 86400), "-ext", "subjectAltName"], capture_output=True, text=True)

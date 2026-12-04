@@ -343,7 +343,7 @@ services:
       - ./nginx/live:/etc/nginx/live:ro                # staff-live.conf (copied from the .example) switches the live staff door on
       # Mount only what nginx needs. Never mount the CA private key.
       - ./certs/server:/etc/nginx/certs/server:ro
-      - ./certs/ca/ca.crt:/etc/nginx/certs/ca/ca.crt:ro   # the device CA (public part): nginx checks every staff laptop against it (strict mTLS, see nginx/snippets/staff-common.conf)
+      - ./certs/ca:/etc/nginx/certs/ca:ro   # ca.crt (the device CA, public part: strict mTLS) and ca.crl (revoked devices, scripts.cert_revoke). A folder, not single files, so a rewritten list is seen
       - ./certs/tailscale:/etc/nginx/certs/tailscale:ro   # the real Let's Encrypt certificate from `tailscale cert`
     networks:
       - staff_edge

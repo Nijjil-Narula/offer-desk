@@ -61,6 +61,8 @@ jobs:
           docker compose config --quiet
       - name: Strict mTLS on the staff door (throw-away CA, real nginx config)
         run: python mtls_check.py
+      - name: Certificate revocation (issue, connect, revoke, rebuild list, reload nginx, refused)
+        run: python revoke_check.py
       - name: Network split (the candidate side cannot reach the staff app)
         run: |
           cp .env.example .env
