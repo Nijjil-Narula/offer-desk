@@ -54,3 +54,6 @@ backups/
 
 # restic test repositories on the host
 restic-repo*/
+
+# audit anchors (scripts/anchor_audit.py)
+anchors/

@@ -5,3 +5,6 @@ path "transit/keys/case-*"    { capabilities = ["create", "read", "update", "del
 path "transit/encrypt/case-*" { capabilities = ["update"] }
 path "transit/decrypt/case-*" { capabilities = ["update"] }
 path "secret/data/offerdesk/*" { capabilities = ["create", "read", "update"] }
+path "transit/keys/audit-anchor"   { capabilities = ["create", "read", "update"] }
+path "transit/sign/audit-anchor"   { capabilities = ["update"] }
+path "transit/verify/audit-anchor" { capabilities = ["update"] }
