@@ -156,6 +156,32 @@ def main() -> int:
         ok, txt = verify()
         check("restored file verifies again", ok, txt)
 
+        print("\n5b. ANCHOR_REMOTE: from .env, from the environment, both, neither")
+        spaced = work / "off box copy"                        # a path with spaces
+        spaced.mkdir()
+        other = work / "other"
+        other.mkdir()
+        env_file = work / "test.env"
+        env_file.write_text(f"X=1\nANCHOR_REMOTE=dir:{spaced}\n", encoding="utf-8")
+        empty_env = work / "empty.env"
+        empty_env.write_text("X=1\n", encoding="utf-8")
+        check("set only in .env: used as written, 'dir:' prefix and spaces kept", A.resolve_remote(env_file, {}) == f"dir:{spaced}")
+        check("set only in the environment: used", A.resolve_remote(empty_env, {"ANCHOR_REMOTE": f"dir:{other}"}) == f"dir:{other}")
+        check("set in both: the environment wins", A.resolve_remote(env_file, {"ANCHOR_REMOTE": f"dir:{other}"}) == f"dir:{other}")
+        check("an empty environment value does not hide .env", A.resolve_remote(env_file, {"ANCHOR_REMOTE": ""}) == f"dir:{spaced}")
+        env_file.write_text(f'ANCHOR_REMOTE="git:{spaced}"\n', encoding="utf-8")
+        check("quotes around the value are removed but 'git:' stays", A.resolve_remote(env_file, {}) == f"git:{spaced}")
+        env_file.write_text(f"ANCHOR_REMOTE=dir:{spaced}\n", encoding="utf-8")
+        out.clear()
+        code = A.do_anchor(conn, tr, work / "r1" / A.FILE_NAME, A.resolve_remote(env_file, {}), say=say)
+        check("the .env value really copies the anchor into the folder with spaces", code == 0 and (spaced / A.FILE_NAME).is_file() and not (other / A.FILE_NAME).exists(), f"code={code}")
+        out.clear()
+        code = A.do_anchor(conn, tr, work / "r2" / A.FILE_NAME, A.resolve_remote(env_file, {"ANCHOR_REMOTE": f"dir:{other}"}), say=say)
+        check("with both set, the copy goes to the environment's folder", code == 0 and (other / A.FILE_NAME).is_file())
+        out.clear()
+        code = A.do_anchor(conn, tr, work / "r3" / A.FILE_NAME, A.resolve_remote(empty_env, {}), say=say)
+        check("set in neither: warning and exit code 3", code == 3 and A.resolve_remote(empty_env, {}) is None and "NO off-box copy" in "\n".join(out), f"code={code}")
+
         print("\n6. Privacy, off-box copies, OpenBao down")
         pat = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+|\b\d{10}\b|\+\d[\d ]{8,}")
         keys = {"ts_utc", "max_id", "row_count", "chain_hash", "chain_ok", "prev_anchor_hash", "anchor_hash", "signature"}

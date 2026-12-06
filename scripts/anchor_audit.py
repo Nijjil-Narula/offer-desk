@@ -8,7 +8,7 @@
 An anchor line holds only counts and hashes (no personal data): ts_utc, max_id, row_count, chain_hash, chain_ok, prev_anchor_hash,
 anchor_hash (SHA-256 of those fields, so the file is itself a chain) and signature (OpenBao Transit ed25519 key 'audit-anchor' over
 anchor_hash; null if OpenBao was unreachable). The file is anchors/audit-anchors.jsonl.
-ANCHOR_REMOTE: dir:<folder> (USB or synced folder) or git:<path of a SEPARATE local clone> (commit + push happen only inside that clone).
+ANCHOR_REMOTE (environment, else a line in .env; the environment wins): dir:<folder> (USB or synced folder) or git:<path of a SEPARATE local clone> (commit + push happen only inside that clone).
 Exit codes: 0 ok, 1 chain broken / verify mismatch, 2 cannot run, 3 no off-box copy configured, 5 off-box copy failed.
 Not covered: nothing here is write-once. Someone who controls BOTH the database owner and the anchor locations can rewrite history."""
 from __future__ import annotations
@@ -216,6 +216,15 @@ def do_verify(conn, transit: Transit, file: Path, allow_unsigned: bool = False, 
     return all_ok
 
 
+def resolve_remote(env_file: Path = ROOT / ".env", environ=None) -> str | None:
+    """ANCHOR_REMOTE from the environment, else from .env (the environment wins). Returned as written: 'dir:' or 'git:' stay, spaces in the path stay."""
+    environ = os.environ if environ is None else environ
+    if (environ.get("ANCHOR_REMOTE") or "").strip():
+        return environ["ANCHOR_REMOTE"].strip()
+    from scripts.vault_bootstrap import read_env
+    return read_env(env_file).get("ANCHOR_REMOTE", "").strip() or None
+
+
 def remote_file(spec: str | None, given: str | None) -> Path:
     if given and given != "remote":
         p = Path(given)
@@ -232,7 +241,7 @@ def main(argv=None) -> int:
     ap.add_argument("--allow-unsigned", action="store_true", help="with --verify: accept anchors written while OpenBao was down")
     ap.add_argument("--loop", type=float, metavar="MINUTES", help="anchor every N minutes, in the foreground")
     a = ap.parse_args(argv)
-    remote = os.environ.get("ANCHOR_REMOTE") or None
+    remote = resolve_remote()
     try:
         conn, transit = open_db()
     except Exception as exc:                      # settings, database
