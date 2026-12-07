@@ -1,0 +1,2 @@
+# Test-only strings (synthetic-pg-1, synthetic-app-1, a random cookie secret made at run time). No history rewrite.
+fb684baf414ce1efa444d92d90e8f481da94097c:scripts/seal_check.py:generic-api-key:104
