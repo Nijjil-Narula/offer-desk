@@ -1,0 +1,41 @@
+name: Sign images
+# After CI has published the images from main, sign each one with Cosign "keyless" (no key to look after: GitHub's own identity
+# is the signature). Every signature is also written to the public Rekor transparency log, so a swapped image is detectable.
+# Separate from ci.yml on purpose: a problem here can never stop the publish or the deploy. NOT yet tested on GitHub:
+# watch the first run after a merge (Actions tab), and fix here if it fails. Verify an image with:
+#   cosign verify ghcr.io/<owner>/offer-desk/desk:main --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+#     --certificate-identity-regexp '^https://github.com/<owner>/<repo>/'
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+  packages: write
+  id-token: write          # lets this job prove its identity to Sigstore
+jobs:
+  sign:
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [desk, portal]
+    steps:
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Sign the image that CI published and verify the signature
+        run: |
+          owner="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          ref="ghcr.io/${owner}/offer-desk/${{ matrix.image }}"
+          digest="$(docker buildx imagetools inspect "${ref}:${{ github.event.workflow_run.head_sha }}" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+          echo "signing ${ref}@${digest}"
+          cosign sign --yes "${ref}@${digest}"
+          cosign verify "${ref}@${digest}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp "^https://github.com/${{ github.repository }}/"

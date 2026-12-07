@@ -75,7 +75,7 @@ flowchart TB
   1. *Template coverage (P1):* Live templates are SHA-256 locked and restricted to an allow-list of 8 placeholders.
   2. *Reason-coded deviations (P2):* Any staff edit to a machine draft requires a valid reason code and note before submission.
   3. *Fingerprint-locked approval (P3):* Submitting binds the exact edited PDF SHA-256; any subsequent edit voids the submission.
-- **Zero-trust access (toggleable for open demo):** Both CA-signed mTLS (`REQUIRE_DEVICE_CERT=false`) and Google login via `oauth2-proxy` (`REQUIRE_STAFF_LOGIN=false`) are currently sidelined for open demo testing; single-role separation (`STAFF_TA_EMAILS` vs `STAFF_APPROVER_EMAILS`) and nginx forged-header stripping remain active, and both gates can be switched back on via `.env` + `nginx/snippets/staff-common.conf` (+ `docker-compose.yml` `ca.crt` mount). Candidates require a 256-bit one-time link, a 6-digit OTP, and a browser-bound `__Host-` session cookie.
+- **Zero-trust access (toggleable for open demo):** Google login via `oauth2-proxy` is ON by default (`REQUIRE_STAFF_LOGIN=true`); strict mTLS is ON too (`REQUIRE_DEVICE_CERT=true`): nginx refuses any visitor without a device certificate from our own CA. Single-role separation (`STAFF_TA_EMAILS` vs `STAFF_APPROVER_EMAILS`) and nginx forged-header stripping remain active, and the two gates are switched live with `python -m scripts.staff_access status | mtls on|off | login on|off`, which keeps `.env`, the generated `nginx/snippets/staff-access.conf` and the running app in step (nginx is tested before reload and rolled back on failure; every switch is audited; turning both off needs `--i-understand-door-is-open` and `ALLOW_OPEN_STAFF_DOOR=1`). Do not edit the generated file by hand. Never run with Google login off on a public address. Candidates require a 256-bit one-time link, a 6-digit OTP, and a browser-bound `__Host-` session cookie.
 - **Immutable audit log:** `audit_log` is hash-chained (`sha256(prev_hash + row)`) with PostgreSQL triggers blocking `UPDATE`, `DELETE`, and `TRUNCATE`, and rejects forbidden PII keys.
 
 ---
@@ -138,10 +138,11 @@ Controls **implemented in code today**:
    ```powershell
    .\venv\Scripts\python.exe -m db.migrate
    ```
-4. *(Optional — sidelined)* **Issue a staff mTLS device certificate** if you enable `REQUIRE_DEVICE_CERT=true` and mTLS in nginx:
+4. **Issue a staff mTLS device certificate** (strict mTLS is ON, so every staff laptop needs one). The certificate manager asks for the CA passphrase, then prints a one-time link:
    ```powershell
-   .\venv\Scripts\python.exe -m scripts.issue_device_cert --name ta-laptop-1
+   .\venv\Scripts\python.exe -m scripts.cert_manager
    ```
+   Import the downloaded `.p12` into Windows (double-click it, choose "Current User", enter its one-time password) before opening the staff dashboard.
 5. **Start the full stack:**
    ```powershell
    docker compose up -d
@@ -187,7 +188,7 @@ For exposing the demo over Tailscale Funnel (`https://<device>.<tailnet>.ts.net`
 
 ## Honest limitations
 
-- **Vault keys in `.env`:** In this demo, `VAULT_DEV_ROOT_TOKEN` and `VAULT_UNSEAL_KEY` sit in `.env` so `vault-unseal` can unseal automatically on restart; production must use Cloud KMS auto-unseal.
+- **Vault auto-unseal (static seal):** OpenBao unseals itself from a key FILE (`secrets/seal/unseal.key`, made by `python -m scripts.gen_seal_key`; on Azure later a vTPM-sealed tmpfs file, see `extras/vtpm/README.md`). No unseal key is in `.env` and there is no `vault-unseal` container (it remains only behind the compose profile `legacy-unseal` for the old mode). `.env` still holds `VAULT_DEV_ROOT_TOKEN`. Whoever can read the key file can open the Vault data; keep one copy in your password manager. Test: `python -m scripts.seal_check`.
 - **Templates pending legal review:** The six v4 offer-letter templates and compensation rules are awaiting formal legal sign-off.
 - **Google Workspace data region:** Confirming non-India data residency / transfer compliance for Google OAuth / Workspace is a pending legal check.
 - **Synthetic data only:** All seeded organisations, staff accounts, and test cases in this repository are synthetic.

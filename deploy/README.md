@@ -7,7 +7,7 @@ you only paste the commands below.
 | Thing | Lives |
 |---|---|
 | The application | two Docker images built and tested by CI, pulled from GitHub (`ghcr.io/<owner>/offer-desk/desk` and `/portal`) |
-| Database and Vault data | Docker volumes `pgdata` and `vaultdata` on the server's disk |
+| Database and Vault data | Docker volumes `pgdata` and `baodata` on the server's disk |
 | Secrets | `.env` and `certs/` on the server only. They are never in Git. |
 | How people reach it | Tailscale Funnel: no inbound port is opened on the cloud firewall |
 
@@ -69,10 +69,10 @@ if it is in both. From the first start on, add and remove people with `scripts.s
 
 **7. Local nginx TLS certificate and Tailscale certificate**
 ```
-bash deploy/make-certs.sh          # creates nginx's local server.pem (and the device CA if you enable mTLS later)
+bash deploy/make-certs.sh          # creates nginx's local server.pem (and the device CA)
 sudo bash deploy/renew-cert.sh     # fetches the real certificate for <host> from Tailscale
 ```
-Device-certificate mTLS is currently **sidelined** (staff log in via Google OAuth + `allowed-emails.txt` + role lists). See **Re-enabling device certificates** below whenever you want to switch it back on.
+Strict device-certificate mTLS is **ON**: every staff laptop needs a certificate from `scripts.cert_manager` (see **Give a laptop its certificate** below), and staff also sign in with Google OAuth (`allowed-emails.txt` + role lists).
 
 **8. Pick the version to run.** Open the repository's **Actions** tab, take the newest green run on `main`, and copy its full
 commit SHA (40 characters). You can also run `git fetch && git rev-parse origin/main` in `/opt/offer-desk`.
@@ -99,7 +99,7 @@ sudo tailscale funnel --bg --https=443 https+insecure://127.0.0.1:8444     # can
 sudo tailscale funnel --bg --tcp=8443 tcp://127.0.0.1:8443                 # staff door (mutual TLS, ends in nginx)
 tailscale funnel status
 ```
-Then open the staff dashboard (`https://<host>:8443`). Note: both Google login (`oauth2-proxy`, `REQUIRE_STAFF_LOGIN=false`) and device certificates (`REQUIRE_DEVICE_CERT=false`) are currently sidelined—keep port 8443 private or re-enable Google login (`REQUIRE_STAFF_LOGIN=true` + `proxy_pass http://oauth2-proxy:4180;` in `nginx/snippets/staff-common.conf`) before exposing 8443 broadly.
+Then open the staff dashboard (`https://<host>:8443`). Note: Google login (`oauth2-proxy`, `REQUIRE_STAFF_LOGIN=true`) is ON by default; device certificates (`REQUIRE_DEVICE_CERT=true`, strict mTLS) are ON too. If you ever sideline Google login too, keep port 8443 private (turn Funnel off on 8443: `sudo tailscale funnel --tcp=8443 off`).
 
 **12. Verify.** Follow `LIVE_DEMO_RUNBOOK.md` (`scripts/live_verify.py`) against `<host>`. Then log in as a TA from a device with a certificate.
 
@@ -169,25 +169,25 @@ Two small programs, both run on the server from `/opt/offer-desk`. Neither needs
 ```
 cd /opt/offer-desk && .venv/bin/python -m scripts.staff_manager
 ```
-Google login (`oauth2-proxy`) is currently sidelined (`REQUIRE_STAFF_LOGIN=false` and `nginx` routes straight to `app:5000`, so no email is checked). To turn Google login back on:
-1. In `nginx/snippets/staff-common.conf`, swap `proxy_pass http://app:5000;` back to `proxy_pass http://oauth2-proxy:4180;`.
-2. Set `REQUIRE_STAFF_LOGIN=true` in `.env` (`.venv/bin/python -m scripts.set_env REQUIRE_STAFF_LOGIN=true`) and restart `app` and `nginx`.
+Google login (`oauth2-proxy`) is ON by default (`REQUIRE_STAFF_LOGIN=true`, and `nginx` routes through `oauth2-proxy:4180`). To SIDELINE it for a private open demo only:
+1. In `nginx/snippets/staff-common.conf`, change the `set $staff_upstream` line to `app:5000`.
+2. Set `REQUIRE_STAFF_LOGIN=false` in `.env` (`.venv/bin/python -m scripts.set_env REQUIRE_STAFF_LOGIN=false`) and restart `app` and `nginx`. Turn this back on afterwards.
 
 `staff_manager` asks for the email, then whether the person is a **TA** or the **approver**, shows what will change, and asks before applying.
 - There can be many TAs but **only one approver**. A new approver *replaces* the old one (it asks you first).
 - Nobody can be both. There is always at least one TA and one approver, so it refuses a change that would break that.
 - It keeps `.env` and the Google login list in step, restarts the staff app, and records the change in the audit log.
 
-**Give a laptop its certificate (sidelined — only needed if you re-enable mTLS)**
+**Give a laptop its certificate (required: strict mTLS is ON)**
 ```
 cd /opt/offer-desk && .venv/bin/python -m scripts.cert_manager
 ```
-Device-certificate enforcement is currently sidelined so staff sign in with Google (`oauth2-proxy` + `allowed-emails.txt` + `STAFF_TA_EMAILS`/`STAFF_APPROVER_EMAILS`). The certificate manager tool and CA scripts are kept intact so you can turn mTLS back on at any time:
+Device-certificate enforcement (strict mTLS) is ON, on top of Google login (`oauth2-proxy` + `allowed-emails.txt` + `STAFF_TA_EMAILS`/`STAFF_APPROVER_EMAILS`): a laptop without a certificate from our device CA cannot even open the page. Set-up (and how to sideline it again for a private demo):
 1. Ensure `certs/ca/ca.crt` exists (`bash deploy/make-certs.sh` if not done already) and issue `.p12` certs via `scripts.cert_manager`.
-2. Uncomment `ssl_client_certificate`, `ssl_verify_client on;`, and `ssl_verify_depth 1;` in `nginx/snippets/staff-common.conf`, plus the `ca.crt` mount in `docker-compose.yml`.
-3. Set `REQUIRE_DEVICE_CERT=true` in `.env` (`.venv/bin/python -m scripts.set_env REQUIRE_DEVICE_CERT=true`) and restart `app` and `nginx`.
+2. mTLS is switched on by three lines in `nginx/snippets/staff-common.conf` (`ssl_client_certificate`, `ssl_verify_client on;`, `ssl_verify_depth 1;`) plus the `ca.crt` mount in `docker-compose.yml`. Comment them out only to sideline it.
+3. Keep `REQUIRE_DEVICE_CERT=true` in `.env` (`.venv/bin/python -m scripts.set_env REQUIRE_DEVICE_CERT=true`) and restart `app` and `nginx` after any change.
 
-When enabled, `scripts.cert_manager` asks for the CA passphrase, then prints a link that works **once**. Open it in a browser on a device that is on your Tailscale network
+`scripts.cert_manager` asks for the CA passphrase, then prints a link that works **once**. Open it in a browser on a device that is on your Tailscale network
 (or run `ssh -L 8765:127.0.0.1:8765 <user>@<server>` from your computer, start the tool with `--host 127.0.0.1`, and use the printed link).
 On the page you type a name, and it shows the **expiry date** and the **password** (with a Copy button). Then:
 - **Download .p12**, or **Download and delete from server**
@@ -197,11 +197,12 @@ Send the file and the password by **different channels**. The tool closes itself
 The list on the main page shows every certificate and when it expires, so you can re-issue before the year is up.
 
 Good to know:
-- While both `REQUIRE_STAFF_LOGIN` and `REQUIRE_DEVICE_CERT` are sidelined (`false`), no Google login or device certificate is checked on port 8443. Re-enable `REQUIRE_STAFF_LOGIN=true` for Google login (and `REQUIRE_DEVICE_CERT=true` for mTLS device certs).
+- Both gates are ON: Google login (`REQUIRE_STAFF_LOGIN=true`) and strict mTLS (`REQUIRE_DEVICE_CERT=true`). If BOTH were `false`, nothing would be checked on port 8443.
 - Certificates last 365 days. A new laptop for the same person is a new certificate with a new name. Phones and tablets are not tested.
 - The website padlock is a normal public certificate, so no CA has to be installed on the device.
-- **When someone leaves:** remove them with `staff_manager`. Access ends immediately. Their certificate cannot be revoked one at a time (a known limit),
-  but it is useless without a login. To invalidate EVERY certificate, replace the CA.
+- **When someone leaves or loses a laptop:** remove them with `staff_manager` (access ends immediately), and revoke the laptop's certificate with
+  `python -m scripts.cert_revoke --name <device>` (it asks for the CA passphrase, rebuilds `certs/ca/ca.crl` and reloads nginx). The signed list is valid
+  180 days: run `--rebuild` before then (live_verify warns at 30 days). To invalidate EVERY certificate, replace the CA.
 
 ## Never do this
 - `docker compose down -v` deletes the Vault volume. Every case becomes unreadable for ever.

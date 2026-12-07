@@ -2,7 +2,9 @@
 
     .venv/bin/python -m scripts.staff_manager                  (Windows: .\\venv\\Scripts\\python.exe -m scripts.staff_manager)
 
-It asks for the email, then whether the person is a TA or the approver. Without questions:
+It asks for the email, then whether the person is a TA or the approver. To remove, it asks which kind of person and shows a
+numbered list. Removing the only approver (or only TA) asks who takes over, in the same step. Anyone who can log in but holds
+no role MUST be dealt with first (make them TA/approver, or remove their access) before anything else. Without questions:
 
     -m scripts.staff_manager --list
     -m scripts.staff_manager --add new@example.org --role ta
@@ -172,6 +174,20 @@ def compose_command(root: Path) -> tuple[list[str], dict]:
     return cmd + ["up", "-d", "--force-recreate", "app", "oauth2-proxy"], env
 
 
+def reload_nginx(say=print) -> bool:
+    """Belt and braces: ask nginx to look its upstream addresses up again (a recreated container gets a new address; without
+    this the staff door could answer 502 until nginx is reloaded). The nginx config also re-resolves by itself every few seconds."""
+    cmd = ["docker", "exec", "offerdesk-nginx", "nginx", "-s", "reload"]
+    try:
+        r = subprocess.run(cmd, capture_output=True)
+    except OSError:
+        r = None
+    if r is None or r.returncode != 0:
+        say("Could not reload nginx. If staff see '502 Bad Gateway', run:  " + " ".join(cmd))
+        return False
+    return True
+
+
 def restart(root: Path, say=print) -> bool:
     cmd, env = compose_command(root)
     say("Restarting the staff app and the login proxy (staff see a few seconds of downtime; candidates are not affected)...")
@@ -183,6 +199,7 @@ def restart(root: Path, say=print) -> bool:
         say("Could not restart automatically. Run this yourself:\n  " + " ".join(cmd))
         return False
     say("Restarted.")
+    reload_nginx(say)
     return True
 
 
@@ -216,7 +233,7 @@ def show(st: State, say=print) -> None:
         say("Warning: these addresses can log in with Google but hold no role: " + ", ".join(sorted(st.orphans)))
 
 
-def finish(root: Path, st: State, ta, ap, drop, notes, change, role, email, *, no_restart, say, confirm) -> int:
+def finish(root: Path, st: State, ta, ap, drop, notes, change, role, email, *, no_restart, say, confirm, restart_prompt=True) -> int:
     for n in notes:
         say("  - " + n)
     if not confirm("Apply this change?", default=False):
@@ -225,6 +242,8 @@ def finish(root: Path, st: State, ta, ap, drop, notes, change, role, email, *, n
     apply_changes(root, ta, ap, drop, st)
     record_audit(root, change, role, email, say)
     say("Saved .env and oauth2-proxy/allowed-emails.txt (a backup of each was kept).")
+    if not restart_prompt:
+        return 0                                   # the caller restarts once, after several changes
     if no_restart:
         say("NOT restarted: the change takes effect only after:  docker compose up -d --force-recreate app oauth2-proxy")
     elif confirm("Restart the staff app and login proxy now so it takes effect?", default=True):
@@ -234,10 +253,112 @@ def finish(root: Path, st: State, ta, ap, drop, notes, change, role, email, *, n
     return 0
 
 
+def add_with_prompts(st: State, email: str, role: str, confirm) -> tuple[set, set, set, list]:
+    """plan_add, but where the CLI would need --replace or --yes the person is asked instead."""
+    try:
+        return plan_add(st, email, role)
+    except StaffError as first:
+        msg = str(first)
+        if "use --replace" in msg and confirm(msg.replace("use --replace to swap them.", "Replace them?"), False):
+            return plan_add(st, email, role, replace=True)
+        if "needs --yes" in msg and confirm(f"{email} already holds the other role. Move them?", False):
+            return plan_add(st, email, role, move=True)
+        raise
+
+
+def pick_person(ask, say, people, what: str):
+    """Numbered list; the answer is a number or the address itself. None means cancelled."""
+    people = sorted(people)
+    if not people:
+        raise StaffError(f"there is nobody to remove under '{what}'")
+    say(f"\n{what}:")
+    for i, p in enumerate(people, 1):
+        say(f"  {i}) {p}")
+    while True:
+        a = ask("Type the number (or c to cancel): ").strip().lower()
+        if a in ("", "c", "q"):
+            return None
+        if a.isdigit() and 1 <= int(a) <= len(people):
+            return people[int(a) - 1]
+        if a in people:
+            return a
+        say("Please type one of the numbers shown, or c to cancel.")
+
+
+def plan_remove_with_replacement(st: State, email: str, ask, say, confirm):
+    """Remove someone. If that would leave no TA or no approver, ask who takes over, in the same step. None = cancelled."""
+    try:
+        return plan_remove(st, email)
+    except StaffError:
+        role = "approver" if email in st.ap else "ta"
+        label = "approver" if role == "approver" else "TA"
+        say(f"\n{email} is the only {label}, and there must always be one. Say who takes over, and it is done in one step.")
+        new = ask(f"Email of the new {label} (or c to cancel): ").strip()
+        if new.lower() in ("", "c", "q"):
+            return None
+        new = one_email(new)
+        if new == email:
+            raise StaffError("that is the same person")
+        if role == "approver":
+            try:
+                ta2, ap2, drop2, notes2 = plan_add(st, new, role, replace=True)
+            except StaffError as exc:
+                if "needs --yes" in str(exc) and confirm(f"{new} is a TA now. Move them to approver?", False):
+                    ta2, ap2, drop2, notes2 = plan_add(st, new, role, replace=True, move=True)
+                else:
+                    raise
+        else:
+            ta2, ap2, drop2, notes2 = add_with_prompts(st, new, role, confirm)
+        notes2.insert(0, f"{new} will be added as {label}")
+        if role == "approver":
+            return ta2, ap2, drop2 | {email}, notes2 + [f"{email} is removed as approver and can no longer log in"]
+        ta3, ap3, drop3, notes3 = plan_remove(State(ta2, ap2, st.allowed + [new]), email)
+        return ta3, ap3, drop2 | drop3, notes2 + notes3
+
+
+def resolve_leftovers(root: Path, *, ask, say, confirm, no_restart) -> bool:
+    """Everyone on the login list must hold a role. Decide about each leftover now. False = the person chose to quit."""
+    changed = False
+    while True:
+        st = load_state(root)
+        if not st.orphans:
+            break
+        email = sorted(st.orphans)[0]
+        say(f"\n{email} can log in with Google but has NO role here. Decide now, before anything else:")
+        c = ask("  [t] make them a TA   [a] make them the approver   [r] remove their access   [q] quit\n  Choose: ").strip().lower()
+        if c in ("q", "quit"):
+            if changed and not no_restart and confirm("Restart now so the changes made so far take effect?", True):
+                restart(root, say)
+            return False
+        try:
+            if c in ("t", "a"):
+                role = "ta" if c == "t" else "approver"
+                ta, ap, drop, notes = add_with_prompts(st, email, role, confirm)
+                notes.insert(0, f"{email} will be added as {'TA' if role == 'ta' else 'the approver'}")
+                done = finish(root, st, ta, ap, drop, notes, "add", role, email, no_restart=True, say=say, confirm=confirm, restart_prompt=False)
+            elif c == "r":
+                ta, ap, drop, notes = plan_remove(st, email)
+                done = finish(root, st, ta, ap, drop, notes, "remove", "any", email, no_restart=True, say=say, confirm=confirm, restart_prompt=False)
+            else:
+                say("Please type t, a, r or q.")
+                continue
+            changed = changed or done == 0
+        except StaffError as exc:
+            say(f"\nNot done: {exc}")
+    if changed:
+        if no_restart:
+            say("NOT restarted: the changes take effect only after:  docker compose up -d --force-recreate app oauth2-proxy")
+        elif confirm("Restart the staff app and login proxy now so the changes take effect?", True):
+            restart(root, say)
+    return True
+
+
 def interactive(root: Path, *, ask=input, say=print, no_restart=False) -> int:
     confirm = make_confirm(False, ask)
     say("=== Offer Desk: staff accounts ===")
     while True:
+        if not resolve_leftovers(root, ask=ask, say=say, confirm=confirm, no_restart=no_restart):
+            return 0
         st = load_state(root)
         show(st, say)
         choice = ask("\n1) Add someone   2) Remove someone   3) Quit\nChoose 1, 2 or 3: ").strip()
@@ -248,22 +369,27 @@ def interactive(root: Path, *, ask=input, say=print, no_restart=False) -> int:
                 if r not in ("t", "a", "ta", "approver"):
                     raise StaffError("answer t or a")
                 role = "ta" if r.startswith("t") else "approver"
-                try:
-                    ta, ap, drop, notes = plan_add(st, email, role)
-                except StaffError as first:
-                    msg = str(first)
-                    if "use --replace" in msg and confirm(msg.replace("use --replace to swap them.", "Replace them?"), False):
-                        ta, ap, drop, notes = plan_add(st, email, role, replace=True)
-                    elif "needs --yes" in msg and confirm(f"{email} already holds the other role. Move them?", False):
-                        ta, ap, drop, notes = plan_add(st, email, role, move=True)
-                    else:
-                        raise
+                ta, ap, drop, notes = add_with_prompts(st, email, role, confirm)
                 notes.insert(0, f"{email} will be added as {'TA' if role == 'ta' else 'the approver'}")
                 finish(root, st, ta, ap, drop, notes, "add", role, email, no_restart=no_restart, say=say, confirm=confirm)
             elif choice == "2":
-                email = one_email(ask("Email address to remove: "))
-                ta, ap, drop, notes = plan_remove(st, email)
-                finish(root, st, ta, ap, drop, notes, "remove", "any", email, no_restart=no_restart, say=say, confirm=confirm)
+                k = ask("Remove which kind of person?   [t] a TA   [a] the approver   [c] cancel\nChoose: ").strip().lower()
+                if k in ("t", "ta"):
+                    email, role = pick_person(ask, say, st.ta, "TAs"), "ta"
+                elif k in ("a", "approver"):
+                    email, role = pick_person(ask, say, st.ap, "Approver"), "approver"
+                else:
+                    say("Cancelled." if k in ("c", "q", "") else "Please type t, a or c.")
+                    continue
+                if email is None:
+                    say("Cancelled.")
+                    continue
+                plan = plan_remove_with_replacement(st, email, ask, say, confirm)
+                if plan is None:
+                    say("Cancelled.")
+                    continue
+                ta, ap, drop, notes = plan
+                finish(root, st, ta, ap, drop, notes, "remove", role, email, no_restart=no_restart, say=say, confirm=confirm)
             elif choice == "3":
                 return 0
             else:

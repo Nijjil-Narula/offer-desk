@@ -53,7 +53,14 @@ if ! swapon --show | grep -q .; then
 fi
 
 echo "6/9  Tailscale (how people reach the server: no inbound port has to be opened)"
-command -v tailscale > /dev/null 2>&1 || curl -fsSL https://tailscale.com/install.sh | sh
+if ! command -v tailscale > /dev/null 2>&1; then
+  # From Tailscale's signed apt repository (no "curl | sh"): apt checks every package against their key.
+  . /etc/os-release
+  curl -fsSL "https://pkgs.tailscale.com/stable/${ID}/${VERSION_CODENAME}.noarmor.gpg" | sudo tee /usr/share/keyrings/tailscale-archive-keyring.gpg > /dev/null
+  curl -fsSL "https://pkgs.tailscale.com/stable/${ID}/${VERSION_CODENAME}.tailscale-keyring.list" | sudo tee /etc/apt/sources.list.d/tailscale.list > /dev/null
+  sudo apt-get update -qq
+  sudo apt-get install -y -qq tailscale
+fi
 
 echo "7/9  Automatic security updates, with a reboot at 03:00 India time when one is needed"
 printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n' | sudo tee /etc/apt/apt.conf.d/20auto-upgrades > /dev/null

@@ -1,0 +1,9 @@
+# What CrowdSec watches: the two containers that face the internet. It reaches Docker only through the read-only
+# docker-socket-proxy (containers + events, GET only), never through the raw socket.
+source: docker
+docker_host: tcp://docker-socket-proxy:2375
+container_name:
+  - offerdesk-nginx
+  - offerdesk-waf
+labels:
+  type: nginx

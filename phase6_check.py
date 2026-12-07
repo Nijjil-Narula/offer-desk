@@ -267,7 +267,9 @@ def main() -> int:
     sc = " ".join(h.getlist("Set-Cookie"))
     check("CSRF cookie is __Host-, Secure, HttpOnly, SameSite=Strict", CSRF_COOKIE in sc and "Secure" in sc and "HttpOnly" in sc and "SameSite=Strict" in sc)
     check("with device cert sidelined: valid Google account without cert is allowed", get("/", **{"X-Device-Verified": "false"}).status_code == 200)
-    check("with staff login sidelined: no identity headers opens dashboard as TA", c.get("/", base_url=B).status_code == 200)
+    check("by default (staff login required): no identity headers is refused (403), not opened as TA", c.get("/", base_url=B).status_code == 403)
+    open_dash = create_app(settings=dataclasses.replace(s, require_staff_login=False), crypto=crypto, roles=roles, mail_sender=fake_mail)
+    check("with staff login sidelined (REQUIRE_STAFF_LOGIN=false): no identity headers opens dashboard as TA", open_dash.test_client().get("/", base_url=B).status_code == 200)
     import re as _re
     check("no inline script and no external resource in the page (only our own desk.js)", not _re.search(rb"<script(?![^>]*\bsrc=)", r.data) and not _re.search(rb'(src|href|action)\s*=\s*"https?://', r.data) and b'src="/static/desk.js"' in r.data)
     check("Referrer-Policy is same-origin (no-referrer makes Chrome send Origin: null on form posts)", h["Referrer-Policy"] == "same-origin")
@@ -468,6 +470,14 @@ def main() -> int:
     check("an edit removing the candidate's name is refused in plain words", r.status_code == 422 and b"no longer matches the record" in r.data)
     r = post(case_url + "/edit", {"markdown": ed.replace("a 90-day review", "a 120-day review")})
     check("a valid edit while pending voids the submission (case back to DRAFT_READY)", r.status_code == 303 and cases.get_case(app, cid)["status"] == "DRAFT_READY")
+    page = get(case_url + "/review")
+    check("one-click flow: the review page offers 'Save reasons and submit' and folds nothing that still needs a reason", b"Save reasons and submit" in page.data and b'name="then"' in page.data)
+    r = post(case_url + "/reasons", {"reason_1": "", "note_1": "", "then": "submit"})
+    check("one-click submit without a reason: 422, still DRAFT_READY", r.status_code == 422 and cases.get_case(app, cid)["status"] == "DRAFT_READY")
+    r = post(case_url + "/reasons", {"reason_1": "CORRECTION", "note_1": "Review period lengthened after the hiring call.", "then": "submit"})
+    check("one-click: reasons saved AND submitted in one request -> PENDING_APPROVAL", r.status_code == 303 and cases.get_case(app, cid)["status"] == "PENDING_APPROVAL")
+    page = get(case_url + "/review")
+    check("a change that has its reason is shown as a folded, green card", b"Reason: Correction" in page.data and b"border-emerald-200" in page.data and b"<details" in page.data)
     r = post(case_url + "/edit", {"markdown": ed.replace("INR 15,00,000", "INR 25,00,000")})
     check("editing the pay is refused in plain words", r.status_code == 422 and b"no longer matches the record" in r.data)
 
@@ -516,8 +526,38 @@ def main() -> int:
         else:
             os.environ["REQUIRE_DEVICE_CERT"] = saved
 
-    print("\n5d. Staff-login gate (sidelined by default, strict when REQUIRE_STAFF_LOGIN=true)")
-    check("REQUIRE_STAFF_LOGIN defaults to False (sidelined)", s.require_staff_login is False)
+    print("\n5c2. Token file (OpenBao Agent): VAULT_TOKEN_FILE replaces VAULT_APP_TOKEN")
+    import tempfile
+    tokfile = os.path.join(tempfile.mkdtemp(), "token")
+    saved_tf, saved_at = os.environ.get("VAULT_TOKEN_FILE"), os.environ.get("VAULT_APP_TOKEN")
+    try:
+        open(tokfile, "w").write("s.from-the-agent\n")
+        os.environ["VAULT_TOKEN_FILE"] = tokfile
+        os.environ.pop("VAULT_APP_TOKEN", None)
+        check("the token is read from the file (whitespace trimmed), no VAULT_APP_TOKEN needed", load_settings().vault_token == "s.from-the-agent")
+        open(tokfile, "w").write("")
+        try:
+            load_settings()
+            empty_refused = False
+        except RuntimeError:
+            empty_refused = True
+        check("an empty token file is refused (the agent has not logged in yet)", empty_refused)
+        os.environ["VAULT_TOKEN_FILE"] = tokfile + ".missing"
+        try:
+            load_settings()
+            missing_refused = False
+        except RuntimeError:
+            missing_refused = True
+        check("a missing token file is refused", missing_refused)
+    finally:
+        os.environ.pop("VAULT_TOKEN_FILE", None)
+        if saved_tf is not None:
+            os.environ["VAULT_TOKEN_FILE"] = saved_tf
+        if saved_at is not None:
+            os.environ["VAULT_APP_TOKEN"] = saved_at
+
+    print("\n5d. Staff-login gate (ON by default, sidelined only when REQUIRE_STAFF_LOGIN=false)")
+    check("REQUIRE_STAFF_LOGIN defaults to True (Google login required)", s.require_staff_login is True)
     check("sidelined mode falls back to primary TA when no email header is present", staff.identity_from_headers({}, roles).email == TA)
     check("strict login mode rejects empty headers", staff.identity_from_headers({}, roles, require_staff_login=True) is None)
     login_dash = create_app(settings=dataclasses.replace(s, require_staff_login=True), crypto=crypto, roles=roles, mail_sender=fake_mail)
@@ -528,7 +568,7 @@ def main() -> int:
     check("strict login mode accepts valid role email", lc_.get("/", base_url=B, headers={"X-Forwarded-Email": TA}).status_code == 200)
     saved_l = os.environ.get("REQUIRE_STAFF_LOGIN")
     try:
-        for val, expect in (("1", True), ("true", True), ("yes", True), ("on", True), ("0", False), ("", False), ("false", False)):
+        for val, expect in (("1", True), ("true", True), ("yes", True), ("on", True), ("0", False), ("", True), ("false", False)):  # "" = not set = default ON (fail-secure)
             os.environ["REQUIRE_STAFF_LOGIN"] = val
             check(f"REQUIRE_STAFF_LOGIN={val!r} in the environment parses as {expect}", _ls().require_staff_login is expect)
     finally:

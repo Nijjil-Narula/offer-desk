@@ -14,7 +14,7 @@ How it protects the CA key:
   * the link works once; after that only your browser's session works
   * the CA passphrase lives in memory only, and the tool closes itself after 20 idle minutes (or on "Finish and close")
   * the passphrase and the .p12 passwords are never written to disk or to the audit log
-There is no revocation list: to cut off a lost device, remove its owner with scripts.staff_manager."""
+To cut off a lost device: python -m scripts.cert_revoke --name <device> (adds it to the revocation list nginx reads), and remove its owner with scripts.staff_manager."""
 from __future__ import annotations
 
 import argparse

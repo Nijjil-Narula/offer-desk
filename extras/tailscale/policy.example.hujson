@@ -1,0 +1,25 @@
+// DRAFT for the Tailscale admin console (Access controls). NOT applied and NOT tested: Tailscale policy lives in the admin console, not
+// on this laptop, and I cannot reach your tailnet. Read it, adapt the names, and paste it in yourself. Test with the "Preview rules" tab first.
+// Goal: only the admins can SSH to the Azure server (Tailscale SSH: no SSH keys to lose, every login is logged), and only people who
+// should reach the staff door can reach it. Do NOT remove your current rules until you have confirmed this one still lets you in.
+{
+  "tagOwners": {
+    "tag:offerdesk-server": ["autogroup:admin"],
+  },
+
+  // Who can reach what over the tailnet (port 8443 = the staff door).
+  "grants": [
+    {"src": ["autogroup:admin"], "dst": ["tag:offerdesk-server"], "ip": ["tcp:8443", "tcp:22"]},
+    // add the staff team here, 8443 only:  {"src": ["group:offerdesk-staff"], "dst": ["tag:offerdesk-server"], "ip": ["tcp:8443"]},
+  ],
+
+  // Tailscale SSH: admins only, and Tailscale asks them to re-authenticate ("check") before opening a session.
+  "ssh": [
+    {
+      "action": "check",
+      "src":    ["autogroup:admin"],
+      "dst":    ["tag:offerdesk-server"],
+      "users":  ["odadmin"],
+    },
+  ],
+}

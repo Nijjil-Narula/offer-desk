@@ -47,6 +47,15 @@ main() {
   "${COMPOSE[@]}" config --quiet
   # Pull only OUR two images (app and portal). Third-party images (postgres, vault, nginx) are never upgraded by surprise.
   "${COMPOSE[@]}" pull app portal
+  # OPTIONAL: check the image signatures with Cosign. OFF unless COSIGN_VERIFY=1 (needs cosign installed and the images signed by CI).
+  if [ "${COSIGN_VERIFY:-0}" = "1" ]; then
+    command -v cosign > /dev/null 2>&1 || fail "COSIGN_VERIFY=1 but cosign is not installed"
+    for img in "ghcr.io/$owner/offer-desk/desk:$SHA" "ghcr.io/$owner/offer-desk/portal:$SHA"; do
+      cosign verify --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+        --certificate-identity-regexp "^https://github.com/$owner/" "$img" > /dev/null || fail "signature check failed for $img"
+    done
+    echo "Image signatures verified (Cosign)."
+  fi
   .venv/bin/python -m db.migrate
   "${COMPOSE[@]}" up -d --remove-orphans
   # Record what the stack is running NOW, even if it turns out unhealthy: other tools (staff.sh) restart services from this record.

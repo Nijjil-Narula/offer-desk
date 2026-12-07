@@ -52,6 +52,7 @@ case "$1" in
     case "$*" in
       *"nginx -t"*) [ "${FAKE_NGINX_TEST_FAIL:-}" = 1 ] && exit 1; exit 0;;
       *pg_dump*) [ "${FAKE_BACKUP_FAIL:-}" = 1 ] && exit 1; head -c 5000 /dev/urandom;;
+      *"raft snapshot save"*) head -c 3000 /dev/urandom;;   # backup.sh streams the snapshot out of the container
       *"pg_restore --list"*) cat > /dev/null;;
     esac;;
   cp) head -c 3000 /dev/urandom > "$3";;

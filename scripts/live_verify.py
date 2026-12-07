@@ -223,7 +223,7 @@ def staff_checks(door: Door, cert, key, expected_redirect: str, tmp: Path,
                 skip(n, "give --client-cert and --client-key (a PEM pair: issue one with --pem)")
             return
     else:
-        record("INFO", "device-certificate mTLS checks skipped (sidelined; pass --require-device-cert when enabled)")
+        record("INFO", "device-certificate mTLS checks skipped (--no-require-device-cert was given: a sidelined private demo)")
 
     if require_staff_login:
         p, google = follow_to_external(door, cert, key)
@@ -245,7 +245,7 @@ def staff_checks(door: Door, cert, key, expected_redirect: str, tmp: Path,
         p = door.request("/cases/new", method="POST", cert=cert, key=key, body=b"x=1", headers={"Content-Type": "application/x-www-form-urlencoded", **FORGED})
         check("an unauthenticated POST never reaches the dashboard", p.kind == "response" and p.status != 200 and b"Offer Desk" not in p.body, describe(p))
     else:
-        record("INFO", "Google login (oauth2-proxy) checks skipped (sidelined; pass --require-staff-login when enabled)")
+        record("INFO", "Google login (oauth2-proxy) checks skipped (sidelined; the default expects it ON, so use --no-require-staff-login only for an open demo)")
         p = door.request("/", cert=cert, key=key)
         check("staff dashboard opens directly when oauth2-proxy is sidelined", p.kind == "response" and p.status == 200 and b"Offer Desk" in p.body, describe(p))
         p = door.request("/", cert=cert, key=key, headers=FORGED)
@@ -379,8 +379,8 @@ def config_checks(host: str | None, env_path: Path, expected_redirect: str | Non
     check("OAUTH2_PROXY_REDIRECT_URL is the live callback", redir == (expected_redirect or redir) and redir.startswith("https://") and redir.endswith("/oauth2/callback"), f"is {redir!r}")
     check("email is real SMTP (MAIL_MODE=smtp with SMTP_USER and an app password set)",
           env.get("MAIL_MODE", "").lower() == "smtp" and not placeholder(env.get("SMTP_USER", "")) and not placeholder(env.get("SMTP_APP_PASSWORD", "")), f"MAIL_MODE={env.get('MAIL_MODE', '')!r}")
-    require_cert = env.get("REQUIRE_DEVICE_CERT", "").strip().lower() in ("1", "true", "yes", "on")
-    require_login = env.get("REQUIRE_STAFF_LOGIN", "").strip().lower() in ("1", "true", "yes", "on")
+    require_cert = env.get("REQUIRE_DEVICE_CERT", "true").strip().lower() in ("1", "true", "yes", "on")      # unset = ON (fail-secure)
+    require_login = env.get("REQUIRE_STAFF_LOGIN", "true").strip().lower() in ("1", "true", "yes", "on")
     record("INFO", f"REQUIRE_DEVICE_CERT is {'ON (strict mTLS)' if require_cert else 'OFF (device-certificate check sidelined)'}")
     record("INFO", f"REQUIRE_STAFF_LOGIN is {'ON (Google login via oauth2-proxy)' if require_login else 'OFF (oauth2-proxy sidelined)'}")
     ta = {e.strip().lower() for e in re.split(r"[,;\s]+", env.get("STAFF_TA_EMAILS", "")) if e.strip()}
@@ -396,17 +396,37 @@ def config_checks(host: str | None, env_path: Path, expected_redirect: str | Non
     extra = sorted(allowed - (ta | ap))
     if extra:
         record("INFO", f"in allowed-emails.txt but in neither staff list (they can sign in to Google but the app will refuse them): {extra}")
-    check("Vault is persistent with auto-unseal: VAULT_UNSEAL_KEY and the root token are set (run scripts.vault_bootstrap once)",
-          not placeholder(env.get("VAULT_UNSEAL_KEY", "")) and not placeholder(env.get("VAULT_DEV_ROOT_TOKEN", "")))
+    seal_cfg = (ROOT / "vault" / "config" / "vault.hcl").read_text(encoding="utf-8") if (ROOT / "vault" / "config" / "vault.hcl").is_file() else ""
+    static_seal = re.search(r'^\s*seal\s+"static"\s*\{', seal_cfg, re.M) is not None
+    if static_seal:
+        check("Vault auto-unseals with the static seal: the root token is set (run scripts.vault_bootstrap once) and NO unseal key sits in .env",
+              not placeholder(env.get("VAULT_DEV_ROOT_TOKEN", "")) and placeholder(env.get("VAULT_UNSEAL_KEY", "")))
+        check("the auto-unseal key file exists (secrets/seal/unseal.key; Azure: the vTPM tmpfs file) or SEAL_KEY_DIR points elsewhere",
+              (ROOT / "secrets" / "seal" / "unseal.key").is_file() or bool(env.get("SEAL_KEY_DIR")), "create it once: python -m scripts.gen_seal_key")
+    else:
+        check("Vault is persistent with auto-unseal: VAULT_UNSEAL_KEY and the root token are set (run scripts.vault_bootstrap once)",
+              not placeholder(env.get("VAULT_UNSEAL_KEY", "")) and not placeholder(env.get("VAULT_DEV_ROOT_TOKEN", "")))
     compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8") if (ROOT / "docker-compose.yml").is_file() else ""
     check("docker-compose runs Vault from a config file with storage (not dev mode)", "vault.hcl" in compose and "-dev" not in re.sub(r"#.*", "", compose))
     nginx_dir = ROOT / "nginx"
     texts = {p: p.read_text(encoding="utf-8") for p in nginx_dir.rglob("*") if p.is_file() and p.suffix in (".conf", ".example")} if nginx_dir.is_dir() else {}
     stripped = {p: re.sub(r"#.*", "", t) for p, t in texts.items()}
-    snippet = next((t for p, t in stripped.items() if p.name == "staff-common.conf"), "")
+    access = next((t for p, t in stripped.items() if p.name == "staff-access.conf"), "")        # generated by scripts.staff_access
+    snippet = next((t for p, t in stripped.items() if p.name == "staff-common.conf"), "") + "\n" + access
+    from scripts.staff_access import parse_state
+    g_mtls, g_login = parse_state(access)
+    check("nginx: the generated staff-access.conf is in step with .env (device certificate and login switches)",
+          g_mtls is require_cert and g_login is require_login,
+          f"file: mtls={g_mtls} login={g_login}; .env: mtls={require_cert} login={require_login}. Fix with: python -m scripts.staff_access mtls on|off / login on|off")
     main = next((t for p, t in stripped.items() if p.name == "nginx.conf"), "")
     if require_cert:
         check("nginx: the staff door requires a device certificate (ssl_verify_client on)", re.search(r"ssl_verify_client\s+on\s*;", snippet) is not None)
+        check("nginx: the device CA is named (ssl_client_certificate) and docker-compose mounts certs/ca/ca.crt into nginx",
+              re.search(r"ssl_client_certificate\s+/etc/nginx/certs/ca/ca\.crt\s*;", snippet) is not None
+              and any(re.match(r"-\s+\./certs/ca(/ca\.crt)?:/etc/nginx/certs/ca(/ca\.crt)?:ro", l.strip()) for l in compose.splitlines() if not l.strip().startswith("#")))
+        check("nginx: revoked devices are refused (ssl_crl names the list, and the folder holding it is mounted)",
+              re.search(r"ssl_crl\s+/etc/nginx/certs/ca/ca\.crl\s*;", snippet) is not None
+              and any(re.match(r"-\s+\./certs/ca:/etc/nginx/certs/ca:ro", l.strip()) for l in compose.splitlines() if not l.strip().startswith("#")))
         check("nginx: nowhere is client-certificate checking made optional or switched off",
               not any(re.search(r"ssl_verify_client\s+(optional|optional_no_ca|off)\b", t) for t in stripped.values()))
     else:
@@ -418,9 +438,13 @@ def config_checks(host: str | None, env_path: Path, expected_redirect: str | Non
     check("nginx: forged identity headers are stripped (X-Forwarded-Email, X-Auth-Request-Email, Authorization, Tailscale-*)",
           all(re.search(rf'proxy_set_header\s+{h}\s+""', snippet) for h in ("X-Forwarded-Email", "X-Auth-Request-Email", "Authorization", "Tailscale-User-Login")))
     if require_login:
-        check("nginx: the staff door routes through oauth2-proxy", re.search(r"proxy_pass\s+http://oauth2-proxy:4180\s*;", snippet) is not None)
+        check("nginx: the staff door routes through oauth2-proxy (looked up again every few seconds, so a recreated container never causes a 502)",
+              re.search(r"set\s+\$staff_upstream\s+oauth2-proxy:4180\s*;", snippet) is not None
+              and re.search(r"proxy_pass\s+http://\$staff_upstream\s*;", snippet) is not None
+              and re.search(r"resolver\s+127\.0\.0\.11", snippet) is not None)
     else:
-        check("nginx: oauth2-proxy is sidelined (routes directly to app:5000)", re.search(r"proxy_pass\s+http://app:5000\s*;", snippet) is not None)
+        check("nginx: oauth2-proxy is sidelined (routes directly to app:5000)", re.search(r"set\s+\$staff_upstream\s+app:5000\s*;", snippet) is not None
+              and re.search(r"proxy_pass\s+http://\$staff_upstream\s*;", snippet) is not None)
     live = nginx_dir / "live" / "staff-live.conf"
     check("nginx: the live staff door is switched on (nginx/live/staff-live.conf exists) and uses the shared strict settings",
           live.is_file() and "staff-common.conf" in live.read_text(encoding="utf-8"))
@@ -429,6 +453,14 @@ def config_checks(host: str | None, env_path: Path, expected_redirect: str | Non
     check("the Tailscale certificate and key are in certs/tailscale/ (tailscale cert ...)", crt.is_file() and keyf.is_file())
     if require_cert:
         check("the device CA certificate is in place (certs/ca/ca.crt)", (ROOT / "certs" / "ca" / "ca.crt").is_file())
+        crl_file = ROOT / "certs" / "ca" / "ca.crl"
+        check("the revocation list exists (certs/ca/ca.crl): without it nginx will not start", crl_file.is_file(),
+              "create it once:  python -m scripts.cert_revoke --rebuild")
+        if crl_file.is_file() and find_openssl():
+            from scripts.cert_revoke import WARN_DAYS, crl_days_left
+            left = crl_days_left(ROOT, find_openssl())
+            check(f"the revocation list is valid for more than {WARN_DAYS} more days (an expired list locks EVERY device out)",
+                  left is not None and left > WARN_DAYS, "rebuild it:  python -m scripts.cert_revoke --rebuild")
     exe = find_openssl()
     if crt.is_file() and exe:
         r = subprocess.run([exe, "x509", "-in", str(crt), "-noout", "-checkend", str(14 * 86400), "-ext", "subjectAltName"], capture_output=True, text=True)
@@ -467,8 +499,8 @@ def main() -> int:
     ap.add_argument("--staff-url", help="override: the staff door, e.g. https://host:8443")
     ap.add_argument("--client-cert", help="PEM certificate of a valid device (from scripts.issue_device_cert --pem)")
     ap.add_argument("--client-key", help="PEM private key for --client-cert")
-    ap.add_argument("--require-device-cert", action="store_true", help="expect strict mTLS device-certificate enforcement on the staff door")
-    ap.add_argument("--require-staff-login", action="store_true", help="expect Google OAuth (oauth2-proxy) enforcement on the staff door")
+    ap.add_argument("--require-device-cert", action=argparse.BooleanOptionalAction, default=True, help="expect strict mTLS device-certificate enforcement on the staff door (default); use --no-require-device-cert only for a sidelined private demo")
+    ap.add_argument("--require-staff-login", action=argparse.BooleanOptionalAction, default=True, help="expect Google OAuth (oauth2-proxy) enforcement on the staff door (default); use --no-require-staff-login for a sidelined demo")
     ap.add_argument("--expected-redirect", help="default: https://<host>:8443/oauth2/callback")
     ap.add_argument("--connect-ip", help="connect to this IP address but keep the host name for TLS (to test the public Funnel path from the laptop)")
     ap.add_argument("--cafile", help="extra trusted root certificate. Only for testing with a private CA; not needed for Funnel")

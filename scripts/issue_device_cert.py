@@ -9,8 +9,8 @@ What the certificate does and does not do:
   * It proves "this is a device we issued". nginx refuses every visitor without one, before any page is served.
   * It does NOT let anybody in on its own: the person must also sign in with a Google account that is in
     oauth2-proxy/allowed-emails.txt AND in STAFF_TA_EMAILS or STAFF_APPROVER_EMAILS (.env).
-  * There is no per-device revocation list. To cut off a lost device, remove its owner's Google account from those lists
-    (immediate), or replace the CA (every device then needs a new certificate).
+  * To cut off a lost device: python -m scripts.cert_revoke --name <device> (nginx then refuses that certificate), and remove its
+    owner's Google account from those lists (immediate). Replacing the CA invalidates every device.
 
 Needs openssl: it is found on the PATH, or in Git for Windows (C:\\Program Files\\Git\\usr\\bin\\openssl.exe).
 The CA private key is read here and nowhere else: it is never copied or mounted into any container."""

@@ -168,10 +168,51 @@ def staff_section() -> None:
     check("saying no at 'Apply this change?' changes nothing", (r / ".env").read_text() == before and "x@example.org" not in state(r)[2])
     shutil.rmtree(r)
 
+    print("\n5b. Staff manager: removing people from a menu, and leftovers that must be settled first")
+    def talk(root, replies):
+        it, buf = iter(replies), io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = sm.interactive(root, ask=lambda prompt: (print(prompt, end=""), next(it))[1])
+        return code, buf.getvalue()
+
+    r = make_root()
+    code, out = talk(r, ["2", "t", "1", "y", "n", "3"])                      # remove > a TA > number 1 > apply > no restart > quit
+    check("remove asks which kind of person, then shows a numbered list", "Remove which kind of person?" in out and "  1) ta1@example.org" in out and "  2) ta2@example.org" in out, out)
+    check("the chosen TA loses access completely (roles and login list)", "ta1@example.org" not in state(r)[0] | state(r)[2] and "ta2@example.org" in state(r)[0])
+    code, out = talk(r, ["2", "a", "1", "c", "3"])                           # remove the approver, then cancel at 'who takes over'
+    check("removing the only approver asks who takes over", "only approver" in out and "Email of the new approver" in out, out)
+    check("cancelling there changes nothing", state(r)[1] == {"boss@example.org"})
+    code, out = talk(r, ["2", "a", "1", "NewBoss@example.org", "y", "n", "3"])
+    check("naming the successor does it in one step: new approver in, old approver out",
+          state(r)[1] == {"newboss@example.org"} and "boss@example.org" not in state(r)[2] and app_would_start(r), out)
+    shutil.rmtree(r)
+
+    r = make_root(ta=("only.ta@example.org",))
+    code, out = talk(r, ["2", "t", "1", "n", "3"])
+    check("a TA who is the last one: refused to leave it empty and asks who takes over", "only TA" in out and "Email of the new TA" in out, out)
+    code, out = talk(r, ["2", "t", "1", "Next.TA@example.org", "y", "n", "3"])
+    check("the successor TA is added and the old one removed together", state(r)[0] == {"next.ta@example.org"} and "only.ta@example.org" not in state(r)[2] and app_would_start(r), out)
+    shutil.rmtree(r)
+
+    r = make_root(extra_allowed=("left.over@example.org",))
+    code, out = talk(r, ["q"])
+    check("a leftover (login but no role) is raised first and the menu is not reached until it is settled", "left.over@example.org" in out and "NO role" in out and "Add someone" not in out, out)
+    code, out = talk(r, ["t", "y", "n", "3"])                                # make them a TA > apply > no restart > then the menu > quit
+    check("it can be given a role (TA)", "left.over@example.org" in state(r)[0] and "Add someone" in out, out)
+    shutil.rmtree(r)
+    r = make_root(extra_allowed=("left.over@example.org",))
+    code, out = talk(r, ["r", "y", "n", "3"])
+    check("or its access can be removed (also from the login list)", "left.over@example.org" not in state(r)[0] | state(r)[1] | state(r)[2], out)
+    shutil.rmtree(r)
+    r = make_root(extra_allowed=("a.left@example.org", "b.left@example.org"))
+    code, out = talk(r, ["t", "y", "r", "y", "n", "3"])                      # two leftovers: one becomes TA, one removed, ONE restart question
+    check("several leftovers are settled one after another with a single restart question", out.count("Restart") == 1 and "a.left@example.org" in state(r)[0] and "b.left@example.org" not in state(r)[2], out)
+    shutil.rmtree(r)
+
     print("\n6. Staff manager: restarting the right containers")
     binfile = Path(tempfile.mkdtemp(prefix="stubbin-"))
     log = binfile / "calls.log"
-    (binfile / "docker").write_text(f'#!/usr/bin/env bash\necho "docker $* | GHCR_OWNER=${{GHCR_OWNER:-unset}} IMAGE_TAG=${{IMAGE_TAG:-unset}}" >> {log}\nexit 0\n')
+    (binfile / "docker").write_text(f'#!/usr/bin/env bash\necho "docker $* | GHCR_OWNER=${{GHCR_OWNER:-unset}} IMAGE_TAG=${{IMAGE_TAG:-unset}}" >> {log}\ncase "$*" in *"nginx -s reload"*) [ "${{FAKE_RELOAD_FAIL:-}}" = 1 ] && exit 1;; esac\nexit 0\n')
     (binfile / "docker").chmod((binfile / "docker").stat().st_mode | stat.S_IXUSR)
     old_path = os.environ["PATH"]
     os.environ["PATH"] = f"{binfile}:{old_path}"
@@ -182,6 +223,14 @@ def staff_section() -> None:
         laptop = log.read_text()
         check("on a laptop: only the plain compose file, and only app + oauth2-proxy are recreated",
               "compose up -d --force-recreate app oauth2-proxy" in laptop and "docker-compose.prod.yml" not in laptop, laptop)
+        check("after the restart, nginx is asked to reload (a recreated container has a new address)", "exec offerdesk-nginx nginx -s reload" in laptop, laptop)
+        log.write_text("")
+        os.environ["FAKE_RELOAD_FAIL"] = "1"
+        shown = io.StringIO()
+        with contextlib.redirect_stdout(shown):
+            sm.restart(r)
+        del os.environ["FAKE_RELOAD_FAIL"]
+        check("if the reload fails, the tool prints the command to run by hand", "502 Bad Gateway" in shown.getvalue() and "nginx -s reload" in shown.getvalue(), shown.getvalue())
         log.write_text("")
         (r / ".git").mkdir()
         (r / ".git" / "deployed-sha").write_text("0123456789abcdef0123456789abcdef01234567\n")
@@ -202,6 +251,15 @@ def staff_section() -> None:
     finally:
         os.environ["PATH"] = old_path
         shutil.rmtree(binfile)
+
+    print("\n6b. nginx staff door: the address of the login proxy is looked up again, not once at start-up")
+    # the 'set $staff_upstream' line lives in the file scripts.staff_access generates (included by staff-common.conf), so read both
+    snippet = (ROOT / "nginx" / "snippets" / "staff-common.conf").read_text(encoding="utf-8") + "\n" + (ROOT / "nginx" / "snippets" / "staff-access.conf").read_text(encoding="utf-8")
+    live_lines = [l.strip() for l in snippet.splitlines() if not l.strip().startswith("#")]
+    check("the snippet has Docker's resolver with a short validity", any(l.startswith("resolver 127.0.0.11") and "valid=" in l for l in live_lines))
+    check("the upstream is held in a variable", any(l.startswith("set $staff_upstream ") for l in live_lines))
+    check("proxy_pass uses the variable, not a fixed host name", "proxy_pass http://$staff_upstream;" in live_lines
+          and not any(l.startswith("proxy_pass http://oauth2-proxy") or l.startswith("proxy_pass http://app") for l in live_lines))
 
     print("\n7. Staff manager: the audit log")
     if not (ROOT / ".env").is_file():
@@ -563,6 +621,9 @@ def cert_section() -> None:
 
 
 def main() -> int:
+    if os.name == "nt":                                  # these checks use bash, openssl and a fake docker script: Linux only
+        print("  SKIP  Linux-only checks. On Windows run:  bash scripts/run_linux_checks.sh   (runs them in Docker, as CI does)")
+        return 0
     staff_section()
     cert_section()
     print(f"\n{PASSED} passed, {FAILED} failed" + (f", {SKIPPED} skipped" if SKIPPED else ""))
