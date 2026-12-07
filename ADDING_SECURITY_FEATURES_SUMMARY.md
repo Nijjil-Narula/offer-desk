@@ -8,7 +8,7 @@ Source: the hardening plan you pasted (sections 1 to 3). Branched from `main` at
 
 | Plan item | What changed | Where |
 |---|---|---|
-| Lock down the staff dashboard: re-enable `REQUIRE_STAFF_LOGIN` and route nginx through oauth2-proxy | nginx now sends staff traffic to `http://oauth2-proxy:4180`. The sideline option is kept as a commented line. | `nginx/snippets/staff-common.conf` |
+| Lock down the staff dashboard: re-enable `REQUIRE_STAFF_LOGIN` and route nginx through oauth2-proxy | nginx now sends staff traffic to `http://oauth2-proxy:4180`. Switching it off is now done with `python -m scripts.staff_access login on|off` (see the section at the end). | `nginx/snippets/staff-common.conf` |
 | | The app default is now **ON**. An unset variable means login is required (fail-secure). The compose default is `true` too. | `core/config.py`, `docker-compose.yml`, `.env.example` |
 | | `live_verify` now expects login by default. Use `--no-require-staff-login` for a sidelined demo. | `scripts/live_verify.py` |
 | | Docs no longer say login is sidelined. | `README.md`, `deploy/README.md`, `LIVE_DEMO_RUNBOOK.md` |
@@ -233,7 +233,7 @@ You hit two awkward things, both fixed (laptop only, tested):
 **Cause (reproduced here):** `scripts.staff_manager` recreates the login proxy (`oauth2-proxy`); Docker gives the new container a new address; nginx looked the old address up only once at start, so the staff door answered **502 Bad Gateway** until nginx was reloaded. On the laptop: before the fix, recreating the proxy turned `https://localhost:8443/` from 302 to 502.
 
 **Fix:**
-- `nginx/snippets/staff-common.conf` (used by the local door AND the live door): Docker's resolver (`127.0.0.11`, valid 5 s) and the upstream in a variable (`set $staff_upstream oauth2-proxy:4180; proxy_pass http://$staff_upstream;`), the same pattern the candidate door already used. After the fix, recreating the proxy gave **302 throughout, never a 502**. A bonus: nginx no longer needs the proxy to exist just to pass `nginx -t`. To sideline the login you now change the `set $staff_upstream` line to `app:5000` (comment updated).
+- `nginx/snippets/staff-common.conf` (used by the local door AND the live door): Docker's resolver (`127.0.0.11`, valid 5 s) and the upstream in a variable (`set $staff_upstream oauth2-proxy:4180; proxy_pass http://$staff_upstream;`), the same pattern the candidate door already used. After the fix, recreating the proxy gave **302 throughout, never a 502**. A bonus: nginx no longer needs the proxy to exist just to pass `nginx -t`. The `set $staff_upstream` line now lives in the generated `staff-access.conf` and is changed only with `python -m scripts.staff_access login on|off`.
 - `scripts/staff_manager.py`: after a successful restart it also runs `docker exec offerdesk-nginx nginx -s reload`, and if that fails it prints the exact command to run by hand.
 - `admin_tools_check.py`: 5 new checks (reload is called; failure prints the remedy; the snippet has the resolver, the variable, and no fixed host in `proxy_pass`). 150 passed, 0 failed; with the old snippet put back, **3 of them fail**, so the fix cannot silently regress.
 
@@ -258,3 +258,14 @@ You hit two awkward things, both fixed (laptop only, tested):
 
 ### Laptop volume migrated to the static seal (2026-12-04)
 The real laptop `baodata` volume was migrated from Shamir to the static seal (backups first: pg_dump, Raft snapshot, volume tar under `backups/seal-migration-*`). OpenBao now unseals itself on every restart; `VAULT_UNSEAL_KEY` is empty in `.env`; the old key is only a RECOVERY key (one-time note under `secrets/`, delete it after it is saved). `scripts/case_decrypt_check.py` (read-only) proves existing cases still decrypt: `docker exec -i offerdesk-app python - < scripts/case_decrypt_check.py`. Rollback: restore `backups/seal-migration-*/baodata-volume.tgz` into the volume and `env.before` as `.env`, with `VAULT_CONFIG_FILE=./vault/config/vault-shamir.hcl` and `--profile legacy-unseal`.
+
+## Live switches for the device certificate and Google login (`scripts.staff_access`)
+Replaces the old manual sideline steps (editing nginx lines, `.env` and the compose mount by hand).
+- `python -m scripts.staff_access status | mtls on|off | login on|off`.
+- A switch keeps three things in step: `.env` (`REQUIRE_DEVICE_CERT`, `REQUIRE_STAFF_LOGIN`), the generated `nginx/snippets/staff-access.conf` (`ssl_verify_client`, `ssl_crl` while on, and the target `oauth2-proxy:4180` or `app:5000`), and the running app (restarted). `staff-common.conf` includes the generated file and keeps all forged-header stripping.
+- nginx is tested (`nginx -t`) before it is reloaded; a failed test restores the previous file and changes nothing else.
+- Every switch writes an audit row (OS user, which switch, new state, no personal data). A switch that lowers security is refused if its audit row cannot be written.
+- Both off is refused unless the command has `--i-understand-door-is-open` AND the environment has `ALLOW_OPEN_STAFF_DOOR=1`; when allowed it prints a loud warning.
+- `status` reads the live nginx config and the running app, not just `.env`, flags any mismatch, and says "LOGIN OFF: everyone is treated as TA, approver steps unavailable." when login is off.
+- Default for a fresh checkout and CI is both ON. The candidate door and every other control are unchanged.
+- Tests: `scripts/staff_access_check.py` (35 checks: real behaviour through nginx in all four states, forged headers stripped in all four, both-off refusals, rollback, audit rows without personal data, ends with both ON). `live_verify` now also checks the generated file matches `.env` (23 checks became 24).
