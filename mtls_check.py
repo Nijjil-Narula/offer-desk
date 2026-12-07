@@ -89,7 +89,7 @@ def code_of(out: str) -> str:
 
 def static_part() -> None:
     print("1. The configuration")
-    snippet = (ROOT / "nginx" / "snippets" / "staff-common.conf").read_text(encoding="utf-8")
+    snippet = (ROOT / "nginx" / "snippets" / "staff-common.conf").read_text(encoding="utf-8") + "\n" + (ROOT / "nginx" / "snippets" / "staff-access.conf").read_text(encoding="utf-8")
     live = [l.strip() for l in snippet.splitlines() if not l.strip().startswith("#")]
     for key in ("ssl_client_certificate", "ssl_verify_client", "ssl_verify_depth"):
         check(f"{key} is switched on in the snippet", any(l.startswith(key) for l in live))

@@ -157,9 +157,9 @@ services:
       STAFF_APPROVER_EMAILS: ${STAFF_APPROVER_EMAILS:?set STAFF_APPROVER_EMAILS in .env}
       STAFF_PUBLIC_ORIGIN: ${STAFF_PUBLIC_ORIGIN:-https://localhost:8443}
       # Device-certificate mTLS is ON: the app also refuses a request that nginx did not mark as coming with a valid certificate.
-      # (To sideline it: REQUIRE_DEVICE_CERT=false here AND comment out the 3 mTLS lines in nginx/snippets/staff-common.conf.)
+      # (Switch it with: python -m scripts.staff_access mtls on|off. That keeps .env and nginx in step.)
       REQUIRE_DEVICE_CERT: ${REQUIRE_DEVICE_CERT:-true}
-      # Staff Google login (oauth2-proxy) is ON by default (set REQUIRE_STAFF_LOGIN=false + proxy_pass app:5000 in nginx to sideline it for an open demo).
+      # Staff Google login (oauth2-proxy) is ON by default (switch it with: python -m scripts.staff_access login on|off).
       REQUIRE_STAFF_LOGIN: ${REQUIRE_STAFF_LOGIN:-true}
       MAIL_MODE: ${MAIL_MODE:-console}
       SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
