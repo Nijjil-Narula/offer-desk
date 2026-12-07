@@ -253,7 +253,8 @@ def staff_section() -> None:
         shutil.rmtree(binfile)
 
     print("\n6b. nginx staff door: the address of the login proxy is looked up again, not once at start-up")
-    snippet = (ROOT / "nginx" / "snippets" / "staff-common.conf").read_text(encoding="utf-8")
+    # the 'set $staff_upstream' line lives in the file scripts.staff_access generates (included by staff-common.conf), so read both
+    snippet = (ROOT / "nginx" / "snippets" / "staff-common.conf").read_text(encoding="utf-8") + "\n" + (ROOT / "nginx" / "snippets" / "staff-access.conf").read_text(encoding="utf-8")
     live_lines = [l.strip() for l in snippet.splitlines() if not l.strip().startswith("#")]
     check("the snippet has Docker's resolver with a short validity", any(l.startswith("resolver 127.0.0.11") and "valid=" in l for l in live_lines))
     check("the upstream is held in a variable", any(l.startswith("set $staff_upstream ") for l in live_lines))

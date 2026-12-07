@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import getpass
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -231,6 +232,9 @@ def audit_rows() -> list[tuple[str, str]]:
 
 def part_b() -> None:
     print("\nB. The REAL stack (the app is restarted by each switch)")
+    if os.environ.get("CI", "").lower() == "true":
+        print("  SKIP  CI: part B switches the real local stack (restarts the app); it is for the laptop only")
+        return
     up = subprocess.run(["docker", "inspect", "-f", "{{.State.Status}}", S.NGINX_CONTAINER], capture_output=True, text=True).stdout.strip() == "running"
     if not up:
         print("  SKIP  the stack is not running")
