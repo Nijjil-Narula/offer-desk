@@ -14,6 +14,7 @@ Needs Docker (and pulls nginx, alpine/openssl, python:3-alpine). Uses no part of
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -45,8 +46,19 @@ def sh(args: list[str], **kw) -> subprocess.CompletedProcess:
 
 
 def ssl(work: Path, script: str) -> subprocess.CompletedProcess:
-    """Run a shell snippet in the openssl image with the work folder mounted at /w."""
-    return sh(["docker", "run", "--rm", "-v", f"{work}:/w", "-w", "/w", "--entrypoint", "sh", SSL_IMG, "-c", script])
+    """Run a shell snippet in the openssl image with the work folder mounted at /w.
+    Everything it makes is then made world-readable: openssl runs as root and writes keys as 0600, but the curl and nginx containers run as
+    other users (curl is uid 100). On Windows/Mac bind mounts hide this; on a Linux host (GitHub's runner) curl fails with exit 58
+    "could not load PEM client certificate ... Permission denied". These are throw-away test keys, so readable is fine."""
+    os.chmod(work, 0o755)                                     # tempfile.mkdtemp makes it 0700, which no other container user can enter
+    return sh(["docker", "run", "--rm", "-v", f"{work}:/w", "-w", "/w", "--entrypoint", "sh", SSL_IMG, "-c",
+               f"( {script} ); rc=$?; chmod -R a+rX /w; exit $rc"])
+
+
+def remove_tree(work: Path) -> None:
+    """Delete a work folder that root-owned files were written into (a plain rmtree fails for a non-root user on Linux)."""
+    sh(["docker", "run", "--rm", "-v", f"{work}:/w", "--entrypoint", "sh", SSL_IMG, "-c", "rm -rf /w/* /w/.[!.]* 2>/dev/null; true"])
+    shutil.rmtree(work, ignore_errors=True)
 
 
 def make_ca(work: Path, name: str) -> None:
@@ -78,8 +90,14 @@ http.server.HTTPServer(("0.0.0.0", 4180), H).serve_forever()
 def curl(work: Path, args: list[str]) -> tuple[int, str]:
     """HTTPS request from inside the test network, to the throw-away nginx."""
     r = sh(["docker", "run", "--rm", "--network", NET, "-v", f"{work}:/w", "-w", "/w", "--entrypoint", "sh", "curlimages/curl:latest",
-            "-c", "curl -sk -m 10 -D - -o /dev/null " + " ".join(args) + f" https://{EDGE}:8443/; echo EXIT=$?"])
+            "-c", "curl -sSk -m 10 -D - -o /dev/null " + " ".join(args) + f" https://{EDGE}:8443/ 2>&1; echo EXIT=$?"])
     return r.returncode, r.stdout
+
+
+def why(out: str) -> str:
+    """What to print when a check fails: curl's own error line (curl: (58) ...), not only its exit code."""
+    errs = [l.strip() for l in out.splitlines() if l.startswith("curl:")]
+    return (errs[-1] + "  |  " if errs else "") + out.strip().replace("\n", " ")[:200]
 
 
 def code_of(out: str) -> str:
@@ -139,25 +157,25 @@ def live_part() -> None:
 
         rc, out = curl(work, [])
         check("1. no certificate: refused (400), no redirect, the login proxy is never reached",
-              code_of(out) == "400" and "Location" not in out and "X-Seen-Device-Verified" not in out, out[:200])
+              code_of(out) == "400" and "Location" not in out and "X-Seen-Device-Verified" not in out, why(out))
         rc, out = curl(work, ["--cert /w/strangerdevice.crt --key /w/strangerdevice.key"])
         check("2. a certificate from ANOTHER CA: refused, the login proxy is never reached",
-              code_of(out) in ("400", "none") and "Location" not in out and "X-Seen-Device-Verified" not in out, out[:200])
+              code_of(out) in ("400", "none") and "Location" not in out and "X-Seen-Device-Verified" not in out, why(out))
         rc, out = curl(work, ["--cert /w/ourdevice.crt --key /w/ourdevice.key"])
         check("3. a certificate from OUR CA: reaches the Google redirect",
-              code_of(out) == "302" and "accounts.google.com" in out, out[:200])
-        check("   ...and the login proxy was told the device is verified", "X-Seen-Device-Verified: true" in out, out[:300])
+              code_of(out) == "302" and "accounts.google.com" in out, why(out))
+        check("   ...and the login proxy was told the device is verified", "X-Seen-Device-Verified: true" in out, why(out))
         rc, out = curl(work, ["--cert /w/ourdevice.crt --key /w/ourdevice.key", "-H 'X-Device-Verified: forged'",
                               "-H 'X-Device-Verified: false'", "-H 'X-Forwarded-Email: boss@example.org'"])
         check("4. forged X-Device-Verified headers (even repeated) change nothing: the proxy sees nginx's own value",
-              "X-Seen-Device-Verified: true" in out and "forged" not in out, out[:300])
+              "X-Seen-Device-Verified: true" in out and "forged" not in out, why(out))
         rc, out = curl(work, ["-H 'X-Device-Verified: true'"])
         check("4b. a forged 'true' WITHOUT any certificate still gets nowhere",
-              code_of(out) == "400" and "X-Seen-Device-Verified" not in out, out[:200])
+              code_of(out) == "400" and "X-Seen-Device-Verified" not in out, why(out))
     finally:
         sh(["docker", "rm", "-f", UP, EDGE])
         sh(["docker", "network", "rm", NET])
-        shutil.rmtree(work, ignore_errors=True)
+        remove_tree(work)
 
 
 def main() -> int:

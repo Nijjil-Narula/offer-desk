@@ -93,6 +93,10 @@ jobs:
           cp "$RUNNER_TEMP/nginx-test/certs/server/server.pem" "$RUNNER_TEMP/nginx-test/certs/tailscale/live.crt"
           cp "$RUNNER_TEMP/nginx-test/certs/server/server-key.pem" "$RUNNER_TEMP/nginx-test/certs/tailscale/live.key"
           cp nginx/live/staff-live.conf.example "$RUNNER_TEMP/nginx-test/live/staff-live.conf"
+          # the staff door names a revocation list (ssl_crl) and nginx refuses to load without the file: make an empty, signed one
+          (cd "$RUNNER_TEMP/nginx-test" && : > index.txt && echo 01 > crlnumber &&
+            printf '[ca]\ndefault_ca=c\n[c]\ndatabase=index.txt\ncrlnumber=crlnumber\ncertificate=certs/server/server.pem\nprivate_key=certs/server/server-key.pem\ndefault_md=sha256\ndefault_crl_days=30\n' > ca.cnf &&
+            openssl ca -config ca.cnf -gencrl -out certs/ca/ca.crl 2>/dev/null)
           docker run --rm \
             --add-host app:127.0.0.1 \
             --add-host oauth2-proxy:127.0.0.1 \

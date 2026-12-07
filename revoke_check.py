@@ -90,6 +90,7 @@ def main() -> int:
         shutil.copy(work / "s.crt", work / "certs/tailscale/live.crt"); shutil.copy(work / "s.key", work / "certs/tailscale/live.key")
         (work / "live").mkdir()
         (work / "standin.py").write_text(STANDIN, encoding="utf-8")
+        os.chmod(work, 0o755)           # mkdtemp makes it 0700: the nginx and curl containers (other users) could not even enter it on a Linux host
         for p in work.rglob("*"):
             try:
                 os.chmod(p, 0o755 if p.is_dir() else 0o644)

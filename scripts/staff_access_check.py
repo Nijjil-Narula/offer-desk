@@ -202,7 +202,7 @@ def part_a() -> None:
     finally:
         M.sh(["docker", "rm", "-f", EDGE, "sa_oauth", "sa_app"])
         M.sh(["docker", "network", "rm", NET])
-        shutil.rmtree(work, ignore_errors=True)
+        M.remove_tree(work)
 
 
 def real_hit(want_refused: bool = False) -> tuple[str, str]:
