@@ -182,6 +182,58 @@ def main() -> int:
         code = A.do_anchor(conn, tr, work / "r3" / A.FILE_NAME, A.resolve_remote(empty_env, {}), say=say)
         check("set in neither: warning and exit code 3", code == 3 and A.resolve_remote(empty_env, {}) is None and "NO off-box copy" in "\n".join(out), f"code={code}")
 
+        print("\n5c. The off-box copy is healed, or the tool refuses")
+        heal_remote = work / "heal_remote"
+        heal_remote.mkdir()
+        hspec = f"dir:{heal_remote}"
+        hl = work / "heal" / A.FILE_NAME
+        out.clear()
+        c1 = A.do_anchor(conn, tr, hl, hspec, say=say)                  # anchor A: copied
+        c2 = A.do_anchor(conn, tr, hl, None, say=say)                   # anchor B: ANCHOR_REMOTE unset -> local only (the gap)
+        check("a local-only anchor leaves the copy one line behind", c1 == 0 and c2 == 3 and len(A.read_lines(hl)) == 2 and len(A.read_lines(heal_remote / A.FILE_NAME)) == 1)
+        ok, txt = verify(heal_remote / A.FILE_NAME)
+        check("the copy alone still verifies (it is a prefix)", ok, txt)
+        c3 = A.do_anchor(conn, tr, hl, hspec, say=say)                  # anchor C: the next run copies B and C
+        check("the next run with ANCHOR_REMOTE heals the gap: the copy now equals the local file, in order",
+              c3 == 0 and A.read_lines(heal_remote / A.FILE_NAME) == A.read_lines(hl) and len(A.read_lines(hl)) == 3)
+        ok, txt = verify(heal_remote / A.FILE_NAME)
+        check("--verify on the healed copy passes (no prev-link mismatch)", ok and txt.count("OK") >= 3, txt)
+        c4 = A.do_anchor(conn, tr, hl, hspec, say=say)
+        check("a later run adds exactly one line (no duplicates)", c4 == 0 and len(A.read_lines(heal_remote / A.FILE_NAME)) == 4 and A.read_lines(heal_remote / A.FILE_NAME) == A.read_lines(hl))
+        # git mode heals the same way
+        gbare, gclone = work / "heal.git", work / "heal_clone"
+        subprocess.run(["git", "init", "-q", "--bare", str(gbare)], check=True)
+        subprocess.run(["git", "clone", "-q", str(gbare), str(gclone)], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(gclone), "checkout", "-q", "-b", "main"], capture_output=True)
+        subprocess.run(["git", "-C", str(gclone), "config", "push.autoSetupRemote", "true"], check=True)
+        gl = work / "gheal" / A.FILE_NAME
+        A.do_anchor(conn, tr, gl, f"git:{gclone}", say=say)
+        A.do_anchor(conn, tr, gl, None, say=say)
+        code = A.do_anchor(conn, tr, gl, f"git:{gclone}", say=say)
+        shown = subprocess.run(["git", "--git-dir", str(gbare), "show", "main:" + A.FILE_NAME], capture_output=True, text=True).stdout.splitlines()
+        check("git mode heals a gap too (pushed copy equals the local file)", code == 0 and shown == A.read_lines(gl) and len(shown) == 3, f"code={code} lines={len(shown)}")
+        # refusals: never touch a remote that holds something local lacks
+        rf = heal_remote / A.FILE_NAME
+        before = rf.read_bytes()
+        foreign = A.read_lines(broken)[-1]
+        with open(rf, "a", encoding="utf-8", newline="\n") as f:
+            f.write(foreign + "\n")
+        extra_before = rf.read_bytes()
+        out.clear()
+        code = A.do_anchor(conn, tr, hl, hspec, say=say)
+        check("a remote line missing from local: refused (exit 5), names the problem, remote untouched",
+              code == 5 and "not in the local file" in "\n".join(out) and rf.read_bytes() == extra_before, f"code={code} {out[-1:]}")
+        rf.write_bytes(before)
+        lines_r = A.read_lines(rf)
+        changed = json.loads(lines_r[0]); changed["row_count"] = changed["row_count"] + 1
+        lines_r[0] = json.dumps(changed, separators=(",", ":"))
+        rf.write_text("\n".join(lines_r) + "\n", encoding="utf-8", newline="\n")
+        changed_bytes = rf.read_bytes()
+        out.clear()
+        code = A.do_anchor(conn, tr, hl, hspec, say=say)
+        check("a remote line with different content: refused (exit 5), remote untouched",
+              code == 5 and "DIFFERENT content" in "\n".join(out) and rf.read_bytes() == changed_bytes, f"code={code} {out[-1:]}")
+
         print("\n6. Privacy, off-box copies, OpenBao down")
         pat = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+|\b\d{10}\b|\+\d[\d ]{8,}")
         keys = {"ts_utc", "max_id", "row_count", "chain_hash", "chain_ok", "prev_anchor_hash", "anchor_hash", "signature"}
@@ -191,7 +243,8 @@ def main() -> int:
         out.clear()
         check("no ANCHOR_REMOTE: warns and exits with the distinct code 3", A.do_anchor(conn, tr, nobox, None, say=say) == 3 and "NO off-box copy" in "\n".join(out))
         out.clear()
-        down = A.do_anchor(conn, A.Transit("http://127.0.0.1:9", "x"), work / "down" / A.FILE_NAME, spec, say=say)
+        (work / "down_remote").mkdir()
+        down = A.do_anchor(conn, A.Transit("http://127.0.0.1:9", "x"), work / "down" / A.FILE_NAME, f"dir:{work / 'down_remote'}", say=say)
         rec = json.loads(A.read_lines(work / "down" / A.FILE_NAME)[-1])
         check("OpenBao unreachable: the line is still written with signature null, and it says so", rec["signature"] is None and "UNSIGNED" in "\n".join(out) and down == 0)
         check("a bad ANCHOR_REMOTE is refused with exit 5", A.do_anchor(conn, tr, work / "bad" / A.FILE_NAME, "dir:" + str(work / "nope"), say=say) == 5)

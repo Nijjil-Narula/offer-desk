@@ -98,7 +98,28 @@ def read_lines(path: Path) -> list[str]:
 
 
 # ---------------------------------------------------------------------------------------------------------------- off-box copy
+def missing_lines(local: list[str], remote: list[str]) -> list[str]:
+    """The local lines the remote lacks, when the remote is a prefix of local. Otherwise refuse: remote lines are never deleted or rewritten."""
+    for i, r in enumerate(remote):
+        if i < len(local) and local[i] == r:
+            continue
+        try:
+            h = json.loads(r)["anchor_hash"]
+        except (ValueError, KeyError, TypeError):
+            h = "unreadable"
+        same_hash = [j + 1 for j, x in enumerate(local) if h != "unreadable" and json.loads(x).get("anchor_hash") == h]
+        if same_hash and local[same_hash[0] - 1] != r:
+            why = f"has the same anchor_hash as local line {same_hash[0]} but DIFFERENT content"
+        elif same_hash:
+            why = f"is local line {same_hash[0]}, but local has other lines before it that the copy lacks (order differs)"
+        else:
+            why = "is not in the local file"
+        raise AnchorError(f"the off-box copy has line {i + 1} (anchor {h[:12]}) that {why}; refusing to touch the copy. Resolve by hand")
+    return local[len(remote):]
+
+
 def push_remote(line: str, spec: str, local: Path) -> None:
+    """Bring the off-box copy up to the local file: append the missing lines in order (this also heals a gap left by a run without ANCHOR_REMOTE)."""
     kind, _, target = spec.partition(":")
     folder = Path(target)
     if kind not in ("dir", "git") or not target:
@@ -112,15 +133,16 @@ def push_remote(line: str, spec: str, local: Path) -> None:
         if Path(top.stdout.strip()).resolve() == ROOT.resolve():
             raise AnchorError("ANCHOR_REMOTE must be a SEPARATE clone, never the Offer Desk repository")
     dest = folder / FILE_NAME
-    if not dest.exists():
-        dest.write_text("".join(ln + "\n" for ln in read_lines(local)), encoding="utf-8", newline="\n")       # first time: copy what exists
-    else:
-        with open(dest, "a", encoding="utf-8", newline="\n") as f:
-            f.write(line + "\n")
+    missing = missing_lines(read_lines(local), read_lines(dest))
+    if not missing:
+        return
+    text = dest.read_text(encoding="utf-8") if dest.exists() else ""
+    with open(dest, "a", encoding="utf-8", newline="\n") as f:
+        f.write(("" if not text or text.endswith("\n") else "\n") + "".join(ln + "\n" for ln in missing))
     if kind == "git":
         env = dict(os.environ, GIT_AUTHOR_NAME="offerdesk-anchor", GIT_COMMITTER_NAME="offerdesk-anchor",
                    GIT_AUTHOR_EMAIL="anchor@localhost", GIT_COMMITTER_EMAIL="anchor@localhost")
-        for cmd in (["add", FILE_NAME], ["commit", "-q", "-m", "audit anchor " + json.loads(line)["anchor_hash"][:12]], ["push", "-q"]):
+        for cmd in (["add", FILE_NAME], ["commit", "-q", "-m", "audit anchor " + json.loads(missing[-1])["anchor_hash"][:12]], ["push", "-q"]):
             r = subprocess.run(["git", "-C", str(folder), *cmd], capture_output=True, text=True, env=env)
             if r.returncode != 0:
                 raise AnchorError(f"git {cmd[0]} failed in the anchor clone")
