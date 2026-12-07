@@ -83,7 +83,36 @@ def provider_message() -> str:
     return (r.stdout.strip().splitlines() or [r.stderr.strip()[-200:]])[-1]
 
 
+def key_modes() -> None:
+    """The key stays private by default; the CI-readable option exists only for CI runners and refuses anywhere else."""
+    import stat
+    import tempfile
+    saved = os.environ.pop("CI", None)
+    d = Path(tempfile.mkdtemp(prefix="sealmodes-"))
+    try:
+        if os.name == "posix":
+            private = generate(d / "a")
+            check("default key mode is 0600 (owner only), unchanged", stat.S_IMODE(private.stat().st_mode) == 0o600)
+        try:
+            generate(d / "b", ci_readable=True)
+            refused = False
+        except PermissionError:
+            refused = True
+        check("--ci-readable is REFUSED unless CI=true is set (a laptop or Azure key cannot be made world-readable by accident)", refused and not (d / "b" / "unseal.key").exists())
+        os.environ["CI"] = "true"
+        shared = generate(d / "c", ci_readable=True)
+        if os.name == "posix":
+            check("with CI=true --ci-readable gives 0644 so the OpenBao container user (uid 100) can read it", stat.S_IMODE(shared.stat().st_mode) == 0o644)
+        check("the CI-readable key is still 64 hex characters", len(shared.read_text(encoding="ascii")) == 64)
+    finally:
+        os.environ.pop("CI", None)
+        if saved is not None:
+            os.environ["CI"] = saved
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def main() -> int:
+    key_modes()
     if sh(["docker", "version"]).returncode != 0:
         print("  SKIP  Docker is not available")
         return 0
@@ -104,7 +133,7 @@ def main() -> int:
         set_env(envp, {"POSTGRES_PASSWORD": "synthetic-pg-1", "APP_DB_PASSWORD": "synthetic-app-1", "GOOGLE_CLIENT_ID": "x", "GOOGLE_CLIENT_SECRET": "x",
                        "OAUTH2_PROXY_COOKIE_SECRET": base64.urlsafe_b64encode(os.urandom(32)).decode(), "STAFF_TA_EMAILS": "ta@example.org",
                        "STAFF_APPROVER_EMAILS": "ap@example.org", "VAULT_DEV_ROOT_TOKEN": "", "SEAL_KEY_DIR": str(seal_dir)})
-        key_path = generate(seal_dir)
+        key_path = generate(seal_dir, ci_readable=os.environ.get("CI", "").lower() == "true")      # on a Linux CI runner the OpenBao user must be able to read it
         key_text = key_path.read_text(encoding="ascii")
         compose("down", "-v")
 
@@ -180,7 +209,7 @@ def main() -> int:
         for what, text in (("the .env", env_text), ("docker compose logs", logs), ("git diff", diff)):
             check(f"the auto-unseal key text is not in {what}", key_text not in text)
             check(f"the recovery key text is not in {what}", bool(recovery) and recovery not in text)
-        check("the real .env has no auto-unseal key text either", key_text not in (ROOT / ".env").read_text(encoding="utf-8-sig", errors="replace"))
+        check("the real .env has no auto-unseal key text either", not (ROOT / ".env").is_file() or key_text not in (ROOT / ".env").read_text(encoding="utf-8-sig", errors="replace"))
     finally:
         compose("down", "-v")
         sh(["docker", "network", "rm", f"{PROJECT}_staff_data", f"{PROJECT}_cand_data"])

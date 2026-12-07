@@ -134,11 +134,18 @@ jobs:
             STAFF_TA_EMAILS=ta.one@example.org \
             STAFF_APPROVER_EMAILS=approver.one@example.org
       - name: Create the OpenBao auto-unseal key (throw-away, random)
-        run: python -m scripts.gen_seal_key
+        # --ci-readable: on this runner the key would be owned by the runner user (0600) and the OpenBao container user (uid 100) could not read it.
+        # It refuses to run unless CI=true (set here by GitHub Actions); laptop and Azure keys stay private.
+        run: python -m scripts.gen_seal_key --ci-readable
       - name: Start Postgres and Vault, then set Vault up
         run: |
           docker compose up -d postgres vault
-          python -m scripts.vault_bootstrap
+          if ! python -m scripts.vault_bootstrap; then
+            echo "::error::Vault did not come up. Its last log lines (no secrets are logged):"
+            docker compose ps vault || true
+            docker compose logs --no-color --tail=40 vault || true
+            exit 1
+          fi
       - name: Migrate the database
         run: python -m db.migrate
       - name: Phase 3 self-check
