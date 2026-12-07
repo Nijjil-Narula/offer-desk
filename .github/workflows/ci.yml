@@ -129,6 +129,8 @@ jobs:
             OAUTH2_PROXY_COOKIE_SECRET="$(python -c 'import os,base64;print(base64.urlsafe_b64encode(os.urandom(32)).decode())')" \
             STAFF_TA_EMAILS=ta.one@example.org \
             STAFF_APPROVER_EMAILS=approver.one@example.org
+      - name: Create the OpenBao auto-unseal key (throw-away, random)
+        run: python -m scripts.gen_seal_key
       - name: Start Postgres and Vault, then set Vault up
         run: |
           docker compose up -d postgres vault
